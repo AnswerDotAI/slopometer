@@ -40,3 +40,4 @@ include = ["slopometer"]
 slopometer = ["*.txt"]
 
 [tool.nbdev]
+to_meta = ["export"]
