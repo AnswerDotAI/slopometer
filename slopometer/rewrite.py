@@ -28,6 +28,7 @@ from fastcore.meta import delegates
 from fastcore.tools import lnhash_at
 from fastcore.nbio import read_nb, write_nb, validate_nb
 from fastcore.xdg import xdg_state_home
+from fastcore.pyparse import parse_py
 from .segment import segment, _item
 from .ai import sentences, SYSTEM, MODEL
 
@@ -78,36 +79,18 @@ def md_parts(txt):
         res.append((s.start, s, m[0] if m else ''))
     return [o[1:] for o in sorted(res, key=lambda o: o[0])]
 
-# %% ../nbs/12_rewrite.ipynb #955368d3
-_defs = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-
-def _doclit(n):
-    "The string literal that is the docstring of node `n`, or None"
-    b = n.body
-    if b and isinstance(b[0], ast.Expr) and isinstance(c := b[0].value, ast.Constant) and isinstance(c.value, str): return c
-
-def _named(node, pre=''):
-    "The function and class nodes under `node` in source order, each with its dotted name"
-    for n in ast.iter_child_nodes(node):
-        if isinstance(n, _defs):
-            yield pre+n.name, n
-            yield from _named(n, f'{pre}{n.name}.')
-        else: yield from _named(n, pre)
-
-def _docnodes(tree): return [(None, tree), *_named(tree)]
-
 # %% ../nbs/12_rewrite.ipynb #ab85c5e5
 def py_docstrings(src):
     "Each docstring in Python source `src` as (name, text, offset): the module's first, with name None, then each function's and class's"
     lines = src.split('\n')
     starts = list(itertools.accumulate((len(l)+1 for l in lines), initial=0))
     def off(ln, col): return starts[ln-1] + len(lines[ln-1].encode()[:col].decode())  # ast columns count UTF-8 bytes
-    res = []
-    for nm,n in _docnodes(ast.parse(src)):
-        if not (c := _doclit(n)): continue
+    res,pm = [],parse_py(src)
+    for sym in (pm, *pm.all_defs):
+        if not (c := sym.doc_node): continue
         a = off(c.lineno, c.col_offset)
         m = re.match(r'''[a-zA-Z]*("""|\'\'\'|"|')''', src[a:])
-        res.append((nm, src[a+m.end():off(c.end_lineno, c.end_col_offset)-len(m[1])], a+m.end()))
+        res.append((sym.qualname or None, src[a+m.end():off(c.end_lineno, c.end_col_offset)-len(m[1])], a+m.end()))
     return res
 
 # %% ../nbs/12_rewrite.ipynb #7821fc66
@@ -181,11 +164,10 @@ def parse_rewrites(reply):
 # %% ../nbs/12_rewrite.ipynb #5e7fe9d2
 def _code(src):
     "The syntax tree of Python source `src` as text, with every docstring emptied; None when `src` does not parse"
-    try: tree = ast.parse(src)
-    except SyntaxError: return None
-    for _,n in _docnodes(tree):
-        if c := _doclit(n): c.value = ''
-    return ast.dump(tree)
+    if not (m := parse_py(src, safe=True)): return None
+    for sym in (m, *m.all_defs):
+        if sym.doc_node: sym.doc_node.value = ''
+    return ast.dump(m.node)
 
 def same_code(src):
     "A function that tells whether another source has the same code as Python source `src`, whatever its docstrings say"

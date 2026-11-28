@@ -7,7 +7,7 @@ name = "slopometer"
 dynamic = ["version"]
 description = "Score prose for simplicity and precision against plain-English reference rules"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = "Apache-2.0"
 authors = [{name = "Jeremy Howard", email = "github@jhoward.fastmail.fm"}]
 keywords = ['nbdev']
@@ -15,7 +15,7 @@ classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
 ]
-dependencies = ["fastcore", "spacy", "mdhtml>=0.1.40", "httpx2", "warmpy>=0.1.1", "rgapi>=0.1.27", "fastgit>=0.1.5"]
+dependencies = ["fastcore>=2.2.50", "spacy", "mdhtml>=0.1.40", "httpx2", "warmpy>=0.1.1", "rgapi>=0.1.27", "fastgit>=0.1.5"]
 
 [project.optional-dependencies]
 ai = ["python-fastllm"]

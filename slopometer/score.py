@@ -13,10 +13,11 @@ __all__ = ['find_overstructure', 'run_rules', 'Result', 'score_text', 'score_pat
            'Change', 'Changes', 'score_vs']
 
 # %% ../nbs/05_score.ipynb #68d2aa09
-import ast, json
+import json
 from fastcore.utils import *
 from fastcore.tools import lnhash_at
 from fastcore.nbio import dict2nb
+from fastcore.pyparse import parse_py
 from fastgit import Git
 from rgapi.skill import fd
 from .core import *
@@ -126,10 +127,9 @@ def _parse(raw, suffix):
             off += len(c.source) + 2
         txt = '\n\n'.join(c.source for _,c in cells)
     elif suffix == '.py':
-        src = raw
-        mod = ast.parse(src)
-        txt = ast.get_docstring(mod, clean=False) or ''
-        if txt: line0 = mod.body[0].lineno - 1
+        src,m = raw,parse_py(raw)
+        txt = m.doc_node.value if m.doc_node else ''
+        if txt: line0 = m.doc_node.lineno - 1
     else: txt = raw
     return txt, dict(cells=cells, src=src, line0=line0)
 
