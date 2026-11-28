@@ -149,6 +149,7 @@ d = { 'syms': { 'slopometer.ai': { 'slopometer.ai.groups': ('ai.html#groups', 's
                                   'slopometer.score.score_text': ('score.html#score_text', 'slopometer/score.py'),
                                   'slopometer.score._parse': ('score.html#_parse', 'slopometer/score.py'),
                                   'slopometer.score._read_file': ('score.html#_read_file', 'slopometer/score.py'),
+                                  'slopometer.score.score_source': ('score.html#score_source', 'slopometer/score.py'),
                                   'slopometer.score._score_file': ('score.html#_score_file', 'slopometer/score.py'),
                                   'slopometer.score.score_path': ('score.html#score_path', 'slopometer/score.py'),
                                   'slopometer.score.score_many': ('score.html#score_many', 'slopometer/score.py'),
