@@ -40,11 +40,10 @@ def label_density(txt):
     return round(100*sum(f.weight for f in fs)/max(prose_words(segment(txt)), 1), 1)
 
 # %% ../nbs/08_corpus.ipynb #22cd8e39
-_toolblock = re.compile(r'```json \{\.tool\}.*?```', re.S)
-
 def reply_final(out):
     "The text after the last tool block: the final message the user read"
-    return _toolblock.split(out)[-1].strip()
+    ends = [end for info, _, _, end in fenced_blocks(out) if info == 'json {.tool}']
+    return (out[ends[-1]:] if ends else out).strip()
 
 def _mirror_prompts(days, path_re):
     "Prompt messages from recent mirrored sessions, each with its mirror path"
