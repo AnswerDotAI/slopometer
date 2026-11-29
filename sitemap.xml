@@ -1,0 +1,63 @@
+<?xml version='1.0' encoding='utf-8'?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>https://AnswerDotAI.github.io/slopometer/index.html</loc>
+    <lastmod>2026-11-29T05:29:35.799Z</lastmod>
+  </url>
+  <url>
+    <loc>https://AnswerDotAI.github.io/slopometer/corpus.html</loc>
+    <lastmod>2026-11-29T05:29:35.587Z</lastmod>
+  </url>
+  <url>
+    <loc>https://AnswerDotAI.github.io/slopometer/lexicon.html</loc>
+    <lastmod>2026-11-29T05:29:33.318Z</lastmod>
+  </url>
+  <url>
+    <loc>https://AnswerDotAI.github.io/slopometer/cli.html</loc>
+    <lastmod>2026-11-29T05:29:35.256Z</lastmod>
+  </url>
+<url>
+    <loc>https://AnswerDotAI.github.io/slopometer/features.html</loc>
+    <lastmod>2026-11-29T05:29:35.415Z</lastmod>
+  </url>
+  <url>
+    <loc>https://AnswerDotAI.github.io/slopometer/judge.html</loc>
+    <lastmod>2026-11-29T05:29:34.893Z</lastmod>
+  </url>
+  <url>
+    <loc>https://AnswerDotAI.github.io/slopometer/score.html</loc>
+    <lastmod>2026-11-29T05:29:34.454Z</lastmod>
+  </url>
+  <url>
+    <loc>https://AnswerDotAI.github.io/slopometer/ai.html</loc>
+    <lastmod>2026-11-29T05:29:36.139Z</lastmod>
+  </url>
+<url>
+    <loc>https://AnswerDotAI.github.io/slopometer/core.html</loc>
+    <lastmod>2026-11-29T05:29:33.310Z</lastmod>
+  </url>
+  <url>
+    <loc>https://AnswerDotAI.github.io/slopometer/syntax.html</loc>
+    <lastmod>2026-11-29T05:29:34.107Z</lastmod>
+  </url>
+  <url>
+    <loc>https://AnswerDotAI.github.io/slopometer/segment.html</loc>
+    <lastmod>2026-11-29T05:29:33.319Z</lastmod>
+  </url>
+  <url>
+    <loc>https://AnswerDotAI.github.io/slopometer/typesafe.html</loc>
+    <lastmod>2026-11-29T05:29:35.263Z</lastmod>
+  </url>
+<url>
+    <loc>https://AnswerDotAI.github.io/slopometer/rewrite.html</loc>
+    <lastmod>2026-11-29T05:29:36.376Z</lastmod>
+  </url>
+  <url>
+    <loc>https://AnswerDotAI.github.io/slopometer/pangram.html</loc>
+    <lastmod>2026-11-29T05:29:34.456Z</lastmod>
+  </url>
+  <url>
+    <loc>https://AnswerDotAI.github.io/slopometer/para.html</loc>
+    <lastmod>2026-11-29T05:29:34.357Z</lastmod>
+  </url>
+</urlset>
