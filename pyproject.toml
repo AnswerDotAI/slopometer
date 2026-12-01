@@ -27,9 +27,9 @@ Documentation = "https://AnswerDotAI.github.io/slopometer/"
 [project.scripts]
 slopometer = "slopometer.cli:main"
 
-[project.entry-points.nbdev]
-slopometer = "slopometer._modidx:d"
 
+[project.entry-points.fastship]
+slopometer = "slopometer._modidx:d"
 [tool.setuptools.dynamic]
 version = {attr = "slopometer.__version__"}
 
@@ -39,5 +39,12 @@ include = ["slopometer"]
 [tool.setuptools.package-data]
 slopometer = ["*.txt"]
 
-[tool.nbdev]
-to_meta = ["export"]
+[tool.fastship]
+to-meta = ["export"]
+math = "dollars"
+title = "slopometer"
+site-url = "https://AnswerDotAI.github.io/slopometer"
+description = "Score prose for simplicity and precision against plain-English reference rules"
+open-graph = true
+twitter-card = true
+toc = true
