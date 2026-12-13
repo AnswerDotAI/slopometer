@@ -2,6 +2,14 @@
 
 <!-- do not remove -->
 
+## 0.0.9
+
+### New Features
+
+- Build the conversation corpus from recorded final answers ([#16](https://github.com/AnswerDotAI/slopometer/pull/16)), thanks to [@jph00](https://github.com/jph00)
+- Use fastcore.pyparse for Python docstring extraction and scoring ([#15](https://github.com/AnswerDotAI/slopometer/pull/15)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.0.8
 
 ### New Features
