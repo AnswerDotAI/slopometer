@@ -19,6 +19,7 @@ dependencies = ["fastcore>=2.2.50", "spacy", "mdhtml>=0.1.40", "httpx2", "warmpy
 
 [project.optional-dependencies]
 ai = ["python-fastllm"]
+corpus = ["llmsurgery>=0.0.22"]
 
 [project.urls]
 Repository = "https://github.com/AnswerDotAI/slopometer"
