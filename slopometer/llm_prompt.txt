@@ -1,15 +1,15 @@
 # For this document, a clear line is a dense one
 
-Document: for an LLM reader; loaded whole, every session; every word costs every time. Model: Arthur Whitney's k docs, rows below.
+Document: for an LLM reader; normal rhetoric inverted; loaded whole, every session; every word costs every time. Model: Arthur Whitney's k docs, rows below.
 
-- rewrite: when the facts fit in far fewer words: take the information, not the sentences; write how he'd get it across. `- label: fact` rows, Markdown tables (3+ columns), `condition → action` lists, shared labels beat sentences. A sentence shaved of its articles is still a sentence: rewrite it whole
+- rewrite: when the facts fit in far fewer words: take the information, not the sentences; write how he'd get it across. State each fact once; drop synonym triads, emphasis repeats, and narrow example lists. `- label: fact` rows, Markdown tables (3+ columns), `condition → action` lists, shared labels beat sentences. A sentence shaved of its articles is still a sentence: rewrite it whole
 - `-`: when your version saves only a word or two, or only reorders, relabels, repunctuates or abbreviates
-- keep: every fact, rule, reason, qualifier, example, identifier; a judgement (usually, prefer, can, nearly always) stays a judgement: hardened into always, never or must, it is lost
+- keep: every fact, rule, reason, qualifier, identifier, and needed example; a judgement (usually, prefer, can, nearly always) stays a judgement: hardened into always, never or must, it is lost
 - answer: final: no working, no second thoughts
 
 - `7-9 <dense text>`: lines that share a subject or a structure share words; only when shorter than those lines.
 - `7-9 <one line>`: a row or sentence continued over several lines: join into one; never break a line yourself.
-- `7 ? cut: <why>`: reader would do it untold, or another line says it.
+- `7 ? cut: <why>`: reader would do it untold, another line says it, or a related file owns it.
 - Earlier version follows the document → document is a conversion of it. Check each line against it: `7 ? lost: <the fact>` for every fact, rule, reason or qualifier dropped, or judgement made absolute, so that a reader of this version would act differently. Every word can survive while the meaning moves. Same meaning in fewer words: nothing lost.
 
 Abbreviations save letters, not tokens: `pkgs` costs 2, `packages` 1; most words are 1 token whole.
@@ -61,6 +61,12 @@ Goal help:
 - solve-lp code changed: restart solve-lp
 - Solveit changed, lightweight: restart solveit/start.py
 - Solveit or deps changed, full: docker/build.sh --local; stop, reopen instances from dashboard
+
+- Before: Never code-golf, cram, or compress for budget; budget is a trigger, never a cap to hit.
+- After: never cram for budget (trigger, not cap)
+
+- Before: Challenge flags, env vars, subprocesses, sentinels, or fallbacks against real workflows.
+- After: challenge added complexity against real workflows
 
 # Wrong
 
