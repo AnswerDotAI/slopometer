@@ -4,6 +4,6 @@
 
 `slopometer` is for anyone shipping READMEs, docstrings, PR text, or agent responses. It catches slop mechanically, in milliseconds, with no LLM in the loop. Every finding cites a rule, quotes a span, and carries a weight."""
 
-__version__ = "0.0.10"
+__version__ = "0.0.11"
 
 
