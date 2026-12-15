@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.0.10
+
+### New Features
+
+- Check for LLM rhetorical tics and cross-file rule duplication in llm_prompt.txt ([#17](https://github.com/AnswerDotAI/slopometer/pull/17)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.0.9
 
 ### New Features
