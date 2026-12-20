@@ -82,15 +82,12 @@ def md_parts(txt):
 # %% #ab85c5e5
 def py_docstrings(src):
     "Each docstring in Python source `src` as (name, text, offset): the module's first, with name None, then each function's and class's"
-    lines = src.split('\n')
-    starts = list(itertools.accumulate((len(l)+1 for l in lines), initial=0))
-    def off(ln, col): return starts[ln-1] + len(lines[ln-1].encode()[:col].decode())  # ast columns count UTF-8 bytes
     res,pm = [],parse_py(src)
     for sym in (pm, *pm.all_defs):
         if not (c := sym.doc_node): continue
-        a = off(c.lineno, c.col_offset)
+        a,b = pm.src.span(c)
         m = re.match(r'''[a-zA-Z]*("""|\'\'\'|"|')''', src[a:])
-        res.append((sym.qualname or None, src[a+m.end():off(c.end_lineno, c.end_col_offset)-len(m[1])], a+m.end()))
+        res.append((sym.qualname or None, src[a+m.end():b-len(m[1])], a+m.end()))
     return res
 
 # %% #7821fc66
