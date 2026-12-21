@@ -86,7 +86,7 @@ def density(self:PangramResult):
     return round(100*sum(f.score*f.words for f in self.findings)/max(n, 1), 1)
 
 # %% #098e727a
-def _pangram_result(txt, payload, min_words=150):
+def _pangram_result(txt, payload, min_words):
     "`PangramResult` for markdown `txt`, with the windows in Pangram's `payload` mapped back to document offsets"
     blocks = segment(txt)
     sent, offs = _pangram_input(blocks)

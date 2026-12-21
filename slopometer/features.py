@@ -20,7 +20,7 @@ from .segment import *
 from .lexicon import *
 from .syntax import *
 from .para import *
-from .score import run_rules
+from .score import _run_rules
 
 # %% #bc8d7df9
 def burstiness(xs):
@@ -52,7 +52,7 @@ def features(txt):
     nw = max(sum(1 for t in toks if t.is_alpha), 1)
     res = dict(words=nw, sents=len(sents), headings=n_headings(blocks))
     agg = Counter()
-    for f in run_rules(txt): agg[f.rule] += f.weight
+    for f in _run_rules(blocks, docs): agg[f.rule] += f.weight
     res |= {f'r_{k}': round(100*v/nw, 2) for k, v in agg.items()}
     res['density'] = round(100*sum(agg.values())/nw, 1)
     slens = [sum(1 for t in s if not t.is_punct) for s in sents]
@@ -66,20 +66,19 @@ def features(txt):
     res |= dict(adv=round(100*pos['ADV']/nw, 1), adj=round(100*pos['ADJ']/nw, 1),
         noun_verb=round(pos['NOUN']/max(pos['VERB'], 1), 2),
         cop=round(sum(1 for s in sents if s.root.lemma_ == 'be')/max(len(sents), 1), 2))
-    ncode = sum(len(re.findall(r'X{2,}', scrub(b.txt))) for b in blocks)
+    ncode = sum(len(re.findall(r'X{2,}', d.text if d is not None else scrub(b.txt))) for b,d in zip(blocks, docs))
     res['specifics'] = round(100*(pos['NUM'] + pos['PROPN'] + ncode)/nw, 1)
     res['pron_subj'] = round(sum(1 for s in sents if any(t.dep_ in ('nsubj', 'nsubjpass') and t.pos_ == 'PRON'
         and t.head.dep_ == 'ROOT' for t in s))/max(len(sents), 1), 2)
     seen, ndef, ncold = set(), 0, 0
-    for d in prose:
-        for t in d:
-            if t.pos_ not in ('NOUN', 'PROPN') or len(set(t.lower_)) == 1: continue
-            lem = t.lemma_.lower()
-            kids = [c.lower_ for c in t.children]
-            if 'the' in kids and 'same' not in kids:
-                ndef += 1
-                if lem not in seen: ncold += 1
-            seen.add(lem)
+    for t in toks:
+        if t.pos_ not in ('NOUN', 'PROPN') or len(set(t.lower_)) == 1: continue
+        lem = t.lemma_.lower()
+        kids = {c.lower_ for c in t.children}
+        if 'the' in kids and 'same' not in kids:
+            ndef += 1
+            ncold += lem not in seen
+        seen.add(lem)
     res |= dict(defs=ndef, cold=round(ncold/max(ndef, 1), 2))
     res |= {f'conn_{k}': round(100*sum(1 for t in toks if t.lemma_.lower() in v)/nw, 2) for k, v in _conn.items()}
     return res

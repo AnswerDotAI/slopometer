@@ -14,7 +14,8 @@ __all__ = ['MODEL', 'MODEL_PKG', 'MODEL_URL', 'find_throat', 'find_todays', 'fin
            'find_inert_act', 'find_inert_mind', 'sent_rule', 'find_rhetorical']
 
 # %% #e2b9a004
-import spacy, zipfile, shutil, importlib
+import spacy, zipfile, shutil, importlib, itertools
+from functools import cache
 from spacy.lang.char_classes import ALPHA_LOWER, ALPHA_UPPER
 from fastcore.utils import *
 from fastcore.net import urlsave
@@ -46,19 +47,25 @@ def model_path():
     Path(whl).unlink()
     return p
 
-_nlp = None
 _not_contractions = ('id', 'Id', 'im', 'Im', 'wed', 'Wed', 'whats', 'Whats')
+
+@cache
 def get_nlp():
     "The loaded pipeline, one per process, with a tokenizer that splits off a full stop after a capital that follows a lowercase letter or digit, and that reads `id`, `im`, `wed` and `whats` as words"
-    global _nlp
-    if _nlp is None:
-        _nlp = spacy.load(model_path())
-        tk = _nlp.tokenizer
-        tk.suffix_search = spacy.util.compile_suffix_regex([*_nlp.Defaults.suffixes, rf'(?<=[{ALPHA_LOWER}0-9][{ALPHA_UPPER}])\.']).search
-        tk.rules = {k: v for k,v in tk.rules.items() if k not in _not_contractions}
-    return _nlp
+    nlp = spacy.load(model_path())
+    tk = nlp.tokenizer
+    tk.suffix_search = spacy.util.compile_suffix_regex([*nlp.Defaults.suffixes, rf'(?<=[{ALPHA_LOWER}0-9][{ALPHA_UPPER}])\.']).search
+    tk.rules = {k: v for k,v in tk.rules.items() if k not in _not_contractions}
+    return nlp
 
 # %% #d8078a42
+def _span(sent, name, a, b=None, suggestion=None, scale=1):
+    "Sentence-relative finding between two tokens, whichever comes first"
+    rule = rules[name]
+    i,j = sorted((a.i, b.i if b is not None else a.i))
+    span = sent.doc[i:j+1]
+    return Finding(name, rule.tell, span.start_char-sent.start_char, span.end_char-sent.start_char, span.text, scale*rule.weight, suggestion)
+
 _clausy = {'advcl', 'ccomp'}
 
 def _own_subj(t): return any(c.dep_ in ('nsubj', 'nsubjpass', 'expl') for c in t.children)
@@ -96,9 +103,8 @@ def find_tacked_semi(sent):
         if t.text == '(': depth += 1
         elif t.text == ')': depth = max(0, depth-1)
         elif t.text == ';' and not depth:
-            if _clausal([x for x in sent if x.i < t.i]) and _clausal([x for x in sent if x.i > t.i]):
-                o = t.idx - sent.start_char
-                res.append(Finding('tacked_semi', 1, o, o+1, ';', 4))
+            i = t.i-sent.start
+            if _clausal(sent[:i]) and _clausal(sent[i+1:]): res.append(_span(sent, 'tacked_semi', t))
     return res
 
 # %% #01e48875
@@ -135,22 +141,22 @@ def _list_commas(toks, brks, parts):
 def _n_sections(sent):
     "How many sections punctuation splits `sent` into, with each list item kept whole"
     toks = list(sent[:-1] if sent[-1].is_punct else sent)
-    brks, parens, hidden, depth = [], [], set(), 0
+    brks,parens,parts,depth = [],[],[[]],0
     for k,t in enumerate(toks):
-        if depth or t.text == '(': hidden.add(k)
-        if t.text == ')': depth = max(0, depth-1)
-        elif not depth and t.text == '(': parens.append(k)
-        elif not depth and _is_break(t): brks.append(k)
-        if t.text == '(': depth += 1
-    bounds = [-1] + brks + [len(toks)]
-    parts = [[toks[i] for i in range(a+1, b) if i not in hidden] for a,b in zip(bounds, bounds[1:])]
-    lists, n = _list_commas(toks, brks, parts), 1
+        if t.text == '(':
+            if not depth: parens.append(len(brks))
+            depth += 1
+        elif t.text == ')' and depth: depth -= 1
+        elif depth: continue
+        elif _is_break(t):
+            brks.append(k)
+            parts.append([])
+        else: parts[-1].append(t)
+    lists,n = _list_commas(toks, brks, parts),1
     for j,k in enumerate(brks):
         if toks[k].text == ';': n += _clausal(toks[:k]) and _clausal(toks[k+1:])
         elif j not in lists: n += 1
-    for k in parens:
-        j = sum(b < k for b in brks)
-        n += not ({j-1, j} & lists)
+    n += sum(not ({j-1,j} & lists) for j in parens)
     return n
 
 @rule('sections', tell=1, weight=PRESSURE, level='sentence')
@@ -164,47 +170,35 @@ def find_sections(sent):
 @rule('tacked_and', tell=1, weight=SMELL, level='sentence')
 def find_tacked_and(sent):
     "', and' joining a clause that has its own subject"
-    res = []
-    for t in sent[:-1]:
-        a = t.nbor()
-        if t.text != ',' or a.lower_ != 'and': continue
-        end = next((x.i for x in sent.doc[a.i+1:sent.end] if _is_break(x)), sent.end)
-        if not _clausal(sent.doc[a.i+1:end]): continue
-        s,e = t.idx-sent.start_char, a.idx+len(a.text)-sent.start_char
-        res.append(Finding('tacked_and', 1, s, e, sent.text[s:e], SMELL))
-    return res
+    def joins_clause(t):
+        rest = sent.doc[t.i+2:sent.end]
+        return _clausal(itertools.takewhile(lambda x: not _is_break(x), rest))
+    return [_span(sent, 'tacked_and', t, t.nbor()) for t in sent[:-1] if t.text == ',' and t.nbor().lower_ == 'and' and joins_clause(t)]
 
 # %% #9431332d
 @rule('passive', tell=None, weight=0, level='sentence')
 def find_passive(sent):
     "Passive constructions, listed without adding to the score"
-    res = []
-    for t in sent:
-        if t.dep_ != 'nsubjpass': continue
-        v = t.head
-        s,e = t.idx-sent.start_char, v.idx-sent.start_char+len(v.text)
-        res.append(Finding('passive', None, s, e, sent.text[s:e], 0))
-    return res
+    return [_span(sent, 'passive', t, t.head) for t in sent if t.dep_ == 'nsubjpass']
 
 # %% #6db9f87a
 _verb_banned = dict(impact='affect', land=None, shape=None, ride=None)
 _intens = {'simply', 'merely', 'effortlessly'}
 
-def _tok_find(name, tell, weight, sent, pred, lex=None):
+def _tok_find(name, sent, pred, lex=None):
     "Findings for tokens of `sent` passing `pred`, with optional suggestions from `lex`"
-    return [Finding(name, tell, t.idx-sent.start_char, t.idx-sent.start_char+len(t.text), t.text, weight,
-        lex.get(t.lemma_) if lex else None) for t in sent if pred(t)]
+    return [_span(sent, name, t, suggestion=lex.get(t.lemma_) if lex else None) for t in sent if pred(t)]
 
 @rule('verb_banned', tell=None, weight=KILL, level='sentence')
 def find_verb_banned(sent):
     "Words banned as verbs, caught by lemma and POS"
-    return _tok_find('verb_banned', None, KILL, sent, lambda t: t.pos_ == 'VERB' and t.lemma_ in _verb_banned
+    return _tok_find('verb_banned', sent, lambda t: t.pos_ == 'VERB' and t.lemma_ in _verb_banned
         and not (t.i > 0 and t.nbor(-1).text == '-'), _verb_banned)
 
 @rule('intensifiers', tell=3, weight=SMELL, level='sentence')
 def find_intensifiers(sent):
     "Ease-claiming adverbs"
-    return _tok_find('intensifiers', 3, SMELL, sent, lambda t: t.pos_ == 'ADV' and t.lemma_ in _intens)
+    return _tok_find('intensifiers', sent, lambda t: t.pos_ == 'ADV' and t.lemma_ in _intens)
 
 # %% #0442a84f
 _light = {'make', 'take', 'perform', 'conduct', 'do', 'carry'}
@@ -215,29 +209,20 @@ _denoun = dict(decision='decide', assessment='assess', improvement='improve', co
 @rule('noun_cluster', tell=None, weight=PRESSURE, level='sentence')
 def find_noun_cluster(sent):
     "Runs of three or more nouns, escalating per extra noun"
-    res,run = [],[]
-    for t in list(sent) + [None]:
-        if t is not None and t.pos_ in ('NOUN', 'PROPN'):
-            run.append(t)
-            continue
-        n = sum(x.pos_ == 'NOUN' for x in run)
-        if n >= 3:
-            span = sent.text[run[0].idx-sent.start_char:run[-1].idx-sent.start_char+len(run[-1].text)]
-            res.append(Finding('noun_cluster', None, run[0].idx-sent.start_char, run[-1].idx-sent.start_char+len(run[-1].text), span, PRESSURE*(n-2)))
-        run = []
+    res = []
+    for nouns,group in itertools.groupby(sent, lambda t: t.pos_ in ('NOUN', 'PROPN')):
+        if not nouns: continue
+        run = list(group)
+        n = sum(t.pos_ == 'NOUN' for t in run)
+        if n >= 3: res.append(_span(sent, 'noun_cluster', run[0], run[-1], scale=n-2))
     return res
 
 @rule('nominalization', tell=None, weight=SMELL, level='sentence')
 def find_nominalization(sent):
     "Light verbs carrying a nominalized object"
-    res = []
-    for t in sent:
-        if t.pos_ == 'VERB' and t.lemma_ in _light:
-            for c in t.children:
-                if c.dep_ == 'dobj' and c.lemma_ in _denoun:
-                    span = sent.text[t.idx-sent.start_char:c.idx-sent.start_char+len(c.text)]
-                    res.append(Finding('nominalization', None, t.idx-sent.start_char, c.idx-sent.start_char+len(c.text), span, SMELL, _denoun[c.lemma_]))
-    return res
+    return [_span(sent, 'nominalization', t, c, _denoun[c.lemma_])
+        for t in sent if t.pos_ == 'VERB' and t.lemma_ in _light
+        for c in t.children if c.dep_ == 'dobj' and c.lemma_ in _denoun]
 
 # %% #7b3c63b5
 _artifacts = {'pr', 'commit', 'change', 'patch', 'release', 'update', 'design', 'proposal', 'document', 'doc', 'readme', 'section', 'paragraph', 'refactor'}
@@ -246,24 +231,17 @@ _credit_verbs = {'introduce', 'enable', 'allow', 'let', 'add', 'improve', 'fix',
 @rule('artifact_agent', tell=17, weight=SMELL, level='sentence')
 def find_artifact_agent(sent):
     "Authored artifacts credited with their author's deed"
-    res = []
-    for t in sent:
-        if t.dep_ == 'nsubj' and t.lemma_.lower() in _artifacts and t.head.lemma_ in _credit_verbs:
-            span = sent.text[t.idx-sent.start_char:t.head.idx-sent.start_char+len(t.head.text)]
-            res.append(Finding('artifact_agent', 17, t.idx-sent.start_char, t.head.idx-sent.start_char+len(t.head.text), span, SMELL))
-    return res
+    return [_span(sent, 'artifact_agent', t, t.head)
+        for t in sent if t.dep_ == 'nsubj' and t.lemma_.lower() in _artifacts and t.head.lemma_ in _credit_verbs]
 
 @rule('recipient_subject', tell=17, weight=SMELL, level='sentence')
 def find_recipient_subject(sent):
     "Beneficiaries promoted to subject with gain/receive, or get with a via phrase"
-    res = []
-    for t in sent:
-        if t.pos_ != 'VERB' or t.lemma_ not in ('gain', 'receive', 'get'): continue
-        if not any(c.dep_ == 'nsubj' for c in t.children): continue
-        demoted = any(c.lemma_ in ('via', 'through') for c in t.subtree if c.pos_ == 'ADP')
-        if t.lemma_ == 'get' and not demoted: continue
-        res.append(Finding('recipient_subject', 17, t.idx-sent.start_char, t.idx-sent.start_char+len(t.text), t.text, SMELL))
-    return res
+    def recipient(t):
+        if t.pos_ != 'VERB' or t.lemma_ not in ('gain', 'receive', 'get'): return False
+        if not any(c.dep_ == 'nsubj' for c in t.children): return False
+        return t.lemma_ != 'get' or any(c.lemma_ in ('via', 'through') for c in t.subtree if c.pos_ == 'ADP')
+    return _tok_find('recipient_subject', sent, recipient)
 
 # %% #493c9d5c
 _act_verbs = {  # chkstyle: ignore-node
@@ -311,7 +289,7 @@ _runners = {  # chkstyle: ignore-node
 # %% #3460be31
 _actors = _people | _runners
 
-def _inert_subj(sent, verbs, name, tell, weight):
+def _inert_subj(sent, verbs, name):
     "Findings for common-noun subjects of a verb in `verbs` (including `that`/`who` relative clauses), skipping known actors and names capitalised mid-sentence"
     res = []
     for t in sent:
@@ -319,20 +297,18 @@ def _inert_subj(sent, verbs, name, tell, weight):
         subj = t.head.head if t.pos_ == 'PRON' and t.lemma_ in ('that', 'who') and t.head.dep_ == 'relcl' else t
         if subj.pos_ != 'NOUN' or set(subj.text) == {'X'} or subj.lemma_.lower() in _actors: continue
         if t.head.pos_ != 'VERB' or t.head.lemma_ not in verbs or (subj.i > sent.start and subj.text[0].isupper()): continue
-        a,b = sorted((subj, t.head), key=lambda x: x.i)
-        s,e = a.idx-sent.start_char, b.idx-sent.start_char+len(b.text)
-        res.append(Finding(name, tell, s, e, sent.text[s:e], weight))
+        res.append(_span(sent, name, subj, t.head))
     return res
 
 @rule('inert_act', tell=10, weight=2, level='sentence')
 def find_inert_act(sent):
     "Subjects that cannot act, given a verb for a physical or deliberate act"
-    return _inert_subj(sent, _act_verbs, 'inert_act', 10, 2)
+    return _inert_subj(sent, _act_verbs, 'inert_act')
 
 @rule('inert_mind', tell=17, weight=SMELL, level='sentence')
 def find_inert_mind(sent):
     "Subjects that cannot act, given a verb that needs a mind"
-    return _inert_subj(sent, _mind_verbs, 'inert_mind', 17, SMELL)
+    return _inert_subj(sent, _mind_verbs, 'inert_mind')
 
 # %% #69415f9a
 def sent_rule(

@@ -10,6 +10,7 @@ Docs: https://AnswerDotAI.github.io/slopometer/segment.md"""
 __all__ = ['Block', 'segment', 'scrub', 'n_headings', 'prose_words', 'scored_words']
 
 # %% #694196b8
+import itertools
 from fastcore.utils import *
 import mdhtml
 from .core import *
@@ -26,14 +27,14 @@ class Block:
 _iframe = re.compile(r'<iframe\b.*?</iframe\s*>', re.S | re.I)
 _item = re.compile(r'^\s*(?:[-*+]|\d+[.)]) ')
 
+def _lines(txt):
+    lines = txt.split('\n')
+    return lines, list(itertools.accumulate((len(l)+1 for l in lines), initial=0))
+
 def segment(doc):
     "Split markdown `doc` into typed `Block`s that keep their character offsets"
     doc = _iframe.sub(lambda m: re.sub(r'[^\n]', ' ', m.group()), doc)
-    lines = doc.split('\n')
-    offs, n = [], 0
-    for l in lines:
-        offs.append(n)
-        n += len(l) + 1
+    lines,offs = _lines(doc)
     out, quotes = [], []
     for b in mdhtml.blocks(doc, nested=True):
         quotes = [q for q in quotes if q['depth'] < b['depth'] and b['start'] < q['end']]

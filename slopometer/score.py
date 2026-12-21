@@ -46,10 +46,12 @@ def _rebase(fs, off):
 def run_rules(txt):
     "Every registered rule's findings for markdown `txt`, rebased to document offsets"
     blocks = segment(txt)
-    docs = parse_blocks(blocks)
+    return _run_rules(blocks, parse_blocks(blocks))
+
+def _run_rules(blocks, docs):
     out = []
     for b,d in zip(blocks, docs):
-        sc = scrub(b.txt)
+        sc = d.text if d is not None else scrub(b.txt)
         for r in rules.values():
             if r.level == 'phrase': out += _rebase(r(sc), b.start)
             elif r.level == 'markdown': out += _rebase(r(b.txt), b.start)
@@ -91,7 +93,7 @@ class Result:
             if start <= i < start + len(c.source):
                 txt, off, cell = c.source, start, c
                 break
-        ln = txt[:i-off].count('\n')+1
+        ln = txt.count('\n', 0, i-off)+1
         if cell is None and self.src is not None: txt, ln = self.src, ln+self.line0
         addr = lnhash_at(txt, ln) if self.path else f'{ln}:'
         return cell, ln, addr if cell is None else f'{cell.id}:{addr}'
@@ -101,7 +103,7 @@ class Result:
         _, eln, eaddr = self._pos(max(f.start, f.end-1))
         loc = dict(line=ln, address=addr, end_line=eln, end_address=eaddr)
         return loc if cell is None else dict(cell_id=cell.id, cell_index=cell.idx_, **loc)
-    def _addr(self, f): return self.location(f)['address']
+    def _addr(self, f): return self._pos(f.start)[2]
     def _header(self): return f'density {self.density} (weight {self.total} on {self.words} prose words), worst {self.worst}'
     def __repr__(self):
         if self.too_short: hdr = f'too short to meter ({self.words} scored words; minimum {self.min_words})'
@@ -113,8 +115,9 @@ class Result:
 def score_text(txt, min_words=150):
     "Score markdown `txt`, skipping rule evaluation below `min_words` scored words"
     if min_words < 0: raise ValueError('min_words must be non-negative')
-    words = scored_words(segment(txt))
-    return Result(txt, run_rules(txt) if words >= min_words else [], words, min_words=min_words)
+    blocks = segment(txt)
+    words = scored_words(blocks)
+    return Result(txt, _run_rules(blocks, parse_blocks(blocks)) if words >= min_words else [], words, min_words=min_words)
 
 def _parse(raw, suffix):
     "Markdown in `raw`, the text of a file with `suffix`, and the `Result` attributes that locate findings in that file"
@@ -203,17 +206,10 @@ class Changes(list):
         pct = f' ({100*(n-o)/o:+.0f}%)' if o else ''
         return '\n'.join([*map(repr, self), f'total: {o} → {n} words{pct}'])
 
-def _score_rev(p, rev, min_words):
-    "`Result` for file `p` at git revision `rev`; None if `rev_text` finds no text"
-    raw = rev_text(p, rev)
-    if raw is None: return None
-    p = Path(p).expanduser()
-    txt,loc = _parse(raw, p.suffix.lower())
-    res = score_text(txt, min_words=min_words)
-    vars(res).update(loc, path=p)
-    return res
-
 def score_vs(paths, rev='HEAD', n_workers=8, min_words=150):
     "Score files and directories now and at git revision `rev`, one `Change` per file"
-    def _vs(p): return Change(p, _score_rev(p, rev, min_words), score_path(p, min_words))
+    def _vs(p):
+        raw = rev_text(p, rev)
+        old = score_source(raw, p.suffix.lower(), p, min_words) if raw is not None else None
+        return Change(p, old, score_path(p, min_words))
     return Changes(parallel(_vs, _doc_paths(paths), n_workers=n_workers, threadpool=True))

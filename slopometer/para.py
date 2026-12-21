@@ -10,6 +10,9 @@ Docs: https://AnswerDotAI.github.io/slopometer/para.md"""
 __all__ = ['find_heading_echo', 'parse_blocks', 'find_variation', 'find_triad', 'find_bullet_mold', 'find_para_cap']
 
 # %% #adcc3c9f
+import itertools
+from operator import attrgetter
+from .segment import _item
 from fastcore.utils import *
 from .core import *
 from .segment import *
@@ -26,7 +29,7 @@ def find_heading_echo(blocks, docs):
         if b.kind != 'heading' or nxt.kind != 'prose' or d is None: continue
         hw = _content(get_nlp()(scrub(b.txt.lstrip('# '))))
         if not hw: continue
-        s1 = list(d.sents)[0]
+        s1 = next(d.sents)
         lead = first((t.lemma_.lower() for t in s1 if t.is_alpha and not t.is_stop), None)
         if lead in hw and hw <= _content(s1): res.append(Finding('heading_echo', 8, nxt.start, nxt.start+len(s1.text), s1.text, SMELL))
     return res
@@ -75,7 +78,7 @@ def find_triad(doc):
         group = [t] + [c for c in t.conjuncts if c.pos_ == 'NOUN']
         if len(group) < 3 or any(g.i < t.i for g in group): continue
         mods = [{m.lemma_ for m in g.children if m.dep_ == 'amod'} for g in group]
-        shared = set.intersection(*mods) if all(mods) else set()
+        shared = set.intersection(*mods)
         if shared:
             span = doc.text[group[0].idx:group[-1].idx+len(group[-1].text)]
             res.append(Finding('triad', 16, group[0].idx, group[-1].idx+len(group[-1].text), span, SMELL))
@@ -84,15 +87,13 @@ def find_triad(doc):
 @rule('bullet_mold', tell=16, weight=SMELL, level='doc')
 def find_bullet_mold(blocks, docs):
     "Three or more consecutive list items opening with the same word"
-    res,run = [],[]
-    def word(b): return re.sub(r'^\s*(?:[-*+]|\d+[.)]) +', '', b.txt).split(' ')[0].lower() if b.txt else ''
-    for b in list(blocks) + [None]:
-        if b is not None and b.kind == 'item':
-            run.append(b)
-            continue
-        if len(run) >= 3 and len({word(x) for x in run}) == 1:
+    def word(b): return _item.sub('', b.txt).lstrip(' ').partition(' ')[0].lower()
+    res = []
+    for kind,items in itertools.groupby(blocks, attrgetter('kind')):
+        if kind != 'item': continue
+        run = list(items)
+        if len(run) >= 3 and len(set(map(word, run))) == 1:
             res.append(Finding('bullet_mold', 16, run[0].start, run[-1].start+len(run[-1].txt), '\n'.join(x.txt for x in run), SMELL))
-        run = []
     return res
 
 # %% #ddc5a702
