@@ -2,6 +2,17 @@
 
 <!-- do not remove -->
 
+## 0.0.11
+
+### New Features
+
+- Use the parsed Python source index for docstring locations ([#18](https://github.com/AnswerDotAI/slopometer/pull/18)), thanks to [@jph00](https://github.com/jph00)
+
+### Bug Fixes
+
+- Reject reversed rewrite ranges ([#19](https://github.com/AnswerDotAI/slopometer/pull/19)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.0.10
 
 ### New Features
