@@ -29,49 +29,51 @@ from fastcore.tools import lnhash_at
 from fastcore.nbio import read_nb, write_nb, validate_nb
 from fastcore.xdg import xdg_state_home
 from fastcore.pyparse import parse_py
-from .segment import segment, _item
-from .ai import sentences, SYSTEM, MODEL
+from .segment import segment, _item, _lines
+from .ai import _complete, _sentences, _prose_blocks, SYSTEM, MODEL
 
 # %% #98b62176
 _ctx = ('block_quote', 'code_block', 'table')
 
-def _markup(txt):
+def _markup(txt, ns):
     "Offsets of `txt`'s inline markup: each character of a link, image, emphasis, HTML tag or formula outside its text and code, spaces included and newlines left out"
-    ns = mdhtml.inlines(txt)
     shown = {i for n in ns if n['type'] in ('text', 'code') for i in range(n['start'], n['end'])}
     return {i for n in ns if n['type'] not in ('text', 'code') for i in range(n['start'], n['end']) if i not in shown and txt[i] != '\n'}
 
 def _whole(txt, mk, a, e, lo):
-    "Offsets `a`,`e` of a sentence in `txt`, widened over the markup that touches it; `mk` is `_markup(txt)` and `lo` the lowest start allowed"
+    "Offsets `a`,`e` of a sentence in `txt`, widened over the markup that touches it; `mk` is `_markup(txt, ns)` and `lo` the lowest start allowed"
     while a > lo and a-1 in mk: a -= 1
     while e < len(txt) and e in mk: e += 1
     return a,e
 
-def _visible(txt):
+def _visible(txt, ns):
     "The copy of `txt` that `sentences` splits, with every offset and line where it was: each formula's characters other than whitespace become X, so that a formula reads as words in its sentence"
     out = list(txt)
-    for n in mdhtml.inlines(txt):
+    for n in ns:
         if n['type'] == 'math_inline': out[n['start']:n['end']] = [c if c.isspace() else 'X' for c in txt[n['start']:n['end']]]
     return ''.join(out)
 
 def md_parts(txt):
     "Markdown `txt` in reading order as pairs: a `Sent` with its list marker, or None with the text of a heading, block quote, code block, table or YAML front matter"
-    vis = _visible(txt)
+    ns = mdhtml.inlines(txt)
+    vis,mk = _visible(txt, ns),_markup(txt, ns)
     blocks = segment(vis)
-    prose = [b for b in blocks if b.kind != 'heading']
-    lines = txt.split('\n')
-    offs = list(itertools.accumulate((len(l)+1 for l in lines), initial=0))
-    res,end,para,lo,mk = [(b.start, None, txt[b.start:b.start+len(b.txt)]) for b in blocks if b.kind == 'heading'],0,None,0,_markup(txt)
+    prose = _prose_blocks(blocks)
+    lines,offs = _lines(txt)
+    res = [(b.start, None, txt[b.start:b.start+len(b.txt)]) for b in blocks if b.kind == 'heading']
+    end,para,lo = 0,None,0
     if fm := re.match(r'---\n.*?\n---[ \t]*(?=\n|\Z)', txt, re.S): res.append((0, None, fm[0]))
     for b in mdhtml.blocks(vis, nested=True):
         if b['type'] not in _ctx or b['start'] < end: continue
         end = b['end']
         res.append((offs[b['start']], None, '\n'.join(lines[b['start']:end]).rstrip()))
-    for s in sentences(vis, 1):
+    for s in _sentences(prose, 1):
         b = prose[s.para]
-        m = _item.match(b.txt) if b.kind == 'item' and s.para != para else None
-        if s.para != para: lo = b.start + (m.end() if m else 0)
-        if s.para != para: col = lo - txt.rfind('\n', 0, b.start) - 1
+        m = None
+        if s.para != para:
+            if b.kind == 'item': m = _item.match(b.txt)
+            lo = b.start + (m.end() if m else 0)
+            col = lo - txt.rfind('\n', 0, b.start) - 1
         s.start,s.end = _whole(txt, mk, s.start, s.end, lo)
         ls = txt.rfind('\n', 0, s.start) + 1
         s.indent = ' '*max(0, s.start-ls-col) if ls > b.start and not txt[ls:s.start].strip() else ''
@@ -118,6 +120,10 @@ def py_docs(src):
 # %% #6f825528
 CODE = '#code'
 
+def _skip_paras(parts, skip):
+    by_para = groupby((s for s,_ in parts if s), lambda s:s.para, val=lambda s:s.text)
+    return {n for n,ss in by_para.items() if re.search(skip, ' '.join(ss))}
+
 def rewrite_input(
     docs, # (name, parts) pairs, as `file_docs` returns
     fills=None, # Text that each `{name}` placeholder in the sentences stands for
@@ -131,17 +137,19 @@ def rewrite_input(
         if nm not in ('', CODE): res += ['Module docstring:' if nm is None else f'Docstring of `{nm}`:', '']
         elif nm == '' and last != '': res += ['Markdown cell:', '']
         last = nm
-        prev,paras = None,{}
-        for s,_ in parts:
-            if s: paras[s.para] = f"{paras.get(s.para, '')} {s.text}".strip()
-        skips = set(paras) if mod_only and nm not in (None, '', CODE) else {p for p,t in paras.items() if skip and re.search(skip, t)}
+        skips = _skip_paras(parts, skip) if skip else set()
+        omit = mod_only and nm not in (None, '', CODE)
+        prev = None
         for k,(s,t) in enumerate(parts):
             if k and not (s and prev and (s.para == prev.para or t)): res.append('')
-            res.append(t if not s else f"{t}{s.indent}{s.text}" if not nums else f"{t}[{'-' if s.para in skips else i}] {s.indent}{s.text}")
-            if s:
-                res += [f'  ({{{ph}}} stands for: {fills[ph]})' for ph in re.findall(r'\{(\w+)\}', s.text) if ph in fills]
-                i += 1
             prev = s
+            if not s:
+                res.append(t)
+                continue
+            mark = f"[{'-' if omit or s.para in skips else i}] " if nums else ''
+            res.append(f"{t}{mark}{s.indent}{s.text}")
+            res += [f'  ({{{ph}}} stands for: {fills[ph]})' for ph in re.findall(r'\{(\w+)\}', s.text) if ph in fills]
+            i += 1
         res.append('')
     return '\n'.join(res).rstrip()
 
@@ -191,6 +199,9 @@ def _cut(src, ss, a, b, back):
     while y+na < len(src) and src[y+na] == '\n' and not src.startswith(SEP, y+na): na += 1
     first,last = x-nb == 0 or src.endswith(SEP, 0, x-nb), y+na == len(src) or src.startswith(SEP, y+na)
     return (x-nb, y+na) if first else (x-nb, y) if last or na > nb else (x, y+na)
+
+def _numbered(docs): return [(k,s) for k,(_,parts) in enumerate(docs) for s,_ in parts if s]
+
 class Rewrites:
     def __init__(self,
         src, # The text that the sentence offsets are positions in
@@ -198,7 +209,7 @@ class Rewrites:
         answers, # (first, last, text) triples, as `parse_rewrites` returns
         valid=None, # Called with the source after each rewrite; a false result leaves that rewrite out
     ):
-        ss = [(k, s) for k,(_,ps) in enumerate(docs) for s,_ in ps if s]
+        ss = _numbered(docs)
         self.src,self.n,self.rows,done,lo,back = src,len(ss),[],set(),len(ss),set()
         for a,b,t in sorted(answers, reverse=True):
             if not 0 <= a <= b < len(ss): continue
@@ -239,9 +250,8 @@ SEP = '\n\x00\n'
 
 def _addr(src, docs, pre=''):
     "Set `addr` on each sentence of `docs` to `pre` and the exhash address of the line of `src` that it starts on; returns `docs`"
-    for _,ps in docs:
-        for s,_ in ps:
-            if s: s.addr = pre + lnhash_at(src, src[:s.start].count('\n')+1)
+    lines,offs = _lines(src)
+    for _,s in _numbered(docs): s.addr = pre + lnhash_at(lines, bisect_right(offs, s.start))
     return docs
 
 # %% #1b0b9918
@@ -313,7 +323,7 @@ def prompt(
     doc = '# The document'
     return res[:res.index('\n# ')+1] + f.joinpath(f'{style}_prompt.txt').read_text() + doc + res.split(doc)[1]
 
-def _related(paths, earlier=None, fills=None):
+def _related(paths, earlier, fills=None):
     "The contents of each of `paths`, each under a heading that names the file and says that it needs no answer; then `earlier` as an earlier version of the document, in the form that `rewrite_input` gives the document, without numbers"
     def txt(f): return '\n\n'.join(c.source for c in read_nb(f).cells) if f.suffix == '.ipynb' else f.read_text()
     res = ''.join(f'\n\n# Related file `{f.name}`\n\nThis file is for reference and needs no answer.\n\n{txt(f)}' for f in (Path(o).expanduser() for o in listify(paths)))
@@ -334,11 +344,12 @@ async def ask_reply(
     mod_only=False, # Give `[-]` to the docstrings of functions and classes? For a pyskill, whose module docstring is the skill's text
 ):
     "`model`'s reply to `template` with the numbered sentences of `docs` in it, as text"
-    from fastllm.acomplete import acomplete
-    from fastllm.chat import contents
-    from aidialog.msg_parts import mk_msgs
-    msg = (template or prompt()).replace('{document}', rewrite_input(docs, fills, skip, mod_only=mod_only) + _related(context, earlier, fills))
-    return contents(await acomplete(mk_msgs([msg]), model, system=system, reasoning_effort=effort)).text
+    _,msg = _prompt_parts(docs, template, fills, context, skip, earlier, mod_only)
+    return await _complete(msg, model, effort, system)
+
+def _prompt_parts(docs, template, fills, context, skip, earlier, mod_only):
+    numbered = rewrite_input(docs, fills, skip, mod_only=mod_only)
+    return numbered, (template or prompt()).replace('{document}', numbered + _related(context, earlier, fills))
 
 @delegates(ask_reply)
 async def rewrite_file(path, **kwargs):
@@ -347,10 +358,11 @@ async def rewrite_file(path, **kwargs):
     return Rewrites(src, docs, parse_rewrites(await ask_reply(docs, **kwargs)), valid=valid)
 
 # %% #e8b7c945
-def _changes(docs, answers):
-    "The `answers` that rewrite a sentence of `docs` or ask about one"
-    ss = [s for _,ps in docs for s,_ in ps if s]
-    return [(a, b, t) for a,b,t in answers if 0 <= a <= b < len(ss) and t not in ('-', ' '.join(s.text for s in ss[a:b+1]))]
+def _texts(docs): return [s.text for _,ps in docs for s,_ in ps if s]
+
+def _changes(texts, answers):
+    "The answers that rewrite a run of sentences or ask about one."
+    return [(a,b,t) for a,b,t in answers if 0 <= a <= b < len(texts) and t not in ('-', ' '.join(texts[a:b+1]))]
 
 def _rng(a, b): return str(a) if a == b else f'{a}-{b}'
 
@@ -384,28 +396,35 @@ def compare(
     pending=False, # Keep only the runs that read as they did before editing? Needs `now`
 ):
     "Text for review: counts, then each run of sentences in `docs` that a model changed, with its address, the original, each answer, and with `now` what stands there after editing"
-    ks,ss = [k for k,(_,ps) in enumerate(docs) for s,_ in ps if s],[s for _,ps in docs for s,_ in ps if s]
-    ch = {nm.upper(): _changes(docs, a) for nm,a in answers.items()}
+    ss = _numbered(docs)
+    texts = [s.text for _,s in ss]
+    ch = {nm.upper(): _changes(texts, a) for nm,a in answers.items()}
     spans,shown = [],set()
     for a,b in sorted({o[:2] for c in ch.values() for o in c}):
         if spans and a <= spans[-1][1]: spans[-1][1] = max(b, spans[-1][1])
         else: spans.append([a, b])
-    cur = _now([s.text for s in ss], now, spans) if now is not None else None
-    hdr = [f'{len(ss)} sentences.'] + [f"{nm}: {sum(t[0] != '?' for *_,t in c)} rewritten, {sum(t[0] == '?' for *_,t in c)} asked." for nm,c in ch.items()]
+    cur = _now(texts, now, spans) if now is not None else None
+    hdr = [f'{len(ss)} sentences.']
+    for nm,c in ch.items():
+        asked = sum(t.startswith('?') for _,_,t in c)
+        hdr.append(f"{nm}: {len(c)-asked} rewritten, {asked} asked.")
     if cur: hdr.append(f'Edited: {sum(o is not None for o in cur)} of {len(spans)} runs.')
     res = [' '.join(hdr)]
     for n,(a,b) in enumerate(spans):
-        addr = getattr(ss[a], 'addr', None)
-        rows,grp = [f"{_rng(a, b)} {f'@{addr} ' if addr else ''}ORIGINAL: {' '.join(s.text for s in ss[a:b+1])}"],{}
-        for nm,c in ch.items():
-            for x,y,t in c:
-                if a <= x <= b: grp.setdefault((x, y, _same(t)), (t, []))[1].append(nm)
-        rows += [f"  {', '.join(nms)} [{_rng(x, y)}]: {t}" for (x,y,_),(t,nms) in grp.items()]
-        if kept := [nm for nm,c in ch.items() if not any(a <= x <= b for x,*_ in c)]: rows.append(f"  {', '.join(kept)}: -")
-        if brief and kept and not any(t[0] == '?' for t,_ in grp.values()): continue
         if pending and cur[n] is not None: continue
+        grp,kept = {},[]
+        for nm,c in ch.items():
+            changes = [o for o in c if a <= o[0] <= b]
+            if not changes: kept.append(nm)
+            for x,y,t in changes: grp.setdefault((x, y, _same(t)), (t, []))[1].append(nm)
+        if brief and kept and not any(t.startswith('?') for t,_ in grp.values()): continue
+        k,s = ss[a]
+        addr = getattr(s, 'addr', None)
+        rows = [f"{_rng(a, b)} {f'@{addr} ' if addr else ''}ORIGINAL: {' '.join(texts[a:b+1])}"]
+        rows += [f"  {', '.join(nms)} [{_rng(x, y)}]: {t}" for (x,y,_),(t,nms) in grp.items()]
+        if kept: rows.append(f"  {', '.join(kept)}: -")
         if cur: rows.append(f"  NOW: {cur[n] or '-'}")
-        if code and (i := _cell_code(docs, ks[a])) is not None and i not in shown:
+        if code and (i := _cell_code(docs, k)) is not None and i not in shown:
             shown.add(i)
             rows.append(textwrap.indent(docs[i][1][0][1], '  '))
         res.append('\n'.join(rows))
@@ -431,7 +450,7 @@ def _passes(path, out):
         if not _seen(d, path).exists(): _seen(d, path).write_bytes(orig.read_bytes())
     return ds
 
-def _review(path, out=None, n=None):
+def _review(path, out, n=None):
     "`path` as a `Path`, its review folder, the original that its first review saved there, and the folder of its review `n`: the latest if `n` is None, and None when it has no review"
     path = Path(path).expanduser()
     out = Path(out).expanduser() if out else review_dir(path)
@@ -445,20 +464,22 @@ def _answers(d, path):
     pat = re.compile(re.escape(path.stem) + r'\.([^.]+)\.answer\.txt')
     return {m[1]: parse_rewrites(f.read_text()) for f in sorted(d.iterdir()) if (m := pat.fullmatch(f.name))}
 
-def _marks(d, path):
-    "The mark before each sentence in the input that the models read in the review in folder `d`: its number, or `-` for a sentence they were not asked about; None when that review saved no input"
-    f = d/f'{path.stem}.input.txt'
-    return re.findall(r'(?m)^(?:> |[-*+] |\d+[.)] )?\[(\d+|-)\] ', f.read_text()) if f.exists() else None
-
 def _numbers_ok(path, d, n):
-    "Raise `ValueError` unless the input that the models read in the review in folder `d` showed `n` sentences, as this version of the package does"
-    seen = n if (ms := _marks(d, path)) is None else len(ms)
-    if seen != n: raise ValueError(f'Review {d.name} of {path} numbered {seen} sentences and this version finds {n}: run `rewrite_review` on it again, or key the edits by their old text')
+    "Check the review's sentence count and return the sentence numbers it skipped."
+    f = d/f'{path.stem}.input.txt'
+    if not f.exists(): return set()
+    marks = re.findall(r'(?m)^(?:> |[-*+] |\d+[.)] )?\[(\d+|-)\] ', f.read_text())
+    if len(marks) != n: raise ValueError(f'Review {d.name} of {path} numbered {len(marks)} sentences and this version finds {n}: run `rewrite_review` on it again, or key the edits by their old text')
+    return {k for k,m in enumerate(marks) if m == '-'}
+
+def _reviewed(path, d):
+    docs = file_docs(_seen(d, path))[1]
+    return docs, _numbers_ok(path, d, len(_texts(docs)))
 
 # %% #f6d92ec2
 ASKS = dict(carbon=('gemini/models/gemini-4-carbon', 'low'), sol=('gpt-6.1-sol', 'medium'))
 
-def _save_orig(path, orig, last, fresh=False):
+def _save_orig(path, orig, last, fresh):
     "Save the file at `path` as `orig` when there is none, or when `fresh`, which first moves the present one into `last`, the folder of the latest review"
     if orig.exists() and not fresh: return
     if orig.exists() and last: orig.replace(last/orig.name)
@@ -483,18 +504,19 @@ async def rewrite_review(
     path,out,orig,last = _review(path, out)
     _,docs,_ = file_docs(path)
     if earlier is None and orig.exists() and not fresh and orig.read_bytes() != path.read_bytes(): earlier = orig
-    replies = await asyncio.gather(*[ask_reply(docs, template, m, e, None, fills, context, skip, earlier, mod_only) for m,e in asks.values()])
+    numbered,msg = _prompt_parts(docs, template, fills, context, skip, earlier, mod_only)
+    replies = await asyncio.gather(*(_complete(msg, m, e, None) for m,e in asks.values()))
     (d := out/str(int(last.name)+1 if last else 1)).mkdir(parents=True, exist_ok=True)
     for nm,r in zip(asks, replies): (d/f'{path.stem}.{nm}.answer.txt').write_text(r)
     _save_orig(path, orig, last, fresh)
     _seen(d, path).write_bytes(path.read_bytes())
-    (d/f'{path.stem}.input.txt').write_text(rewrite_input(docs, fills, skip, mod_only=mod_only))
+    (d/f'{path.stem}.input.txt').write_text(numbered)
     ans = {nm: parse_rewrites(r) for nm,r in zip(asks, replies)}
     (d/f'{path.stem}.compare.txt').write_text(res := compare(docs, ans, code=code))
     return compare(docs, ans, code=code, brief=True) if brief else res
 
 # %% #bb0cc4c5
-def _sents(path): return [s.text for _,ps in file_docs(path)[1] for s,_ in ps if s]
+def _sents(path): return _texts(file_docs(path)[1])
 
 def review_apply(
     path, # File to edit
@@ -505,10 +527,13 @@ def review_apply(
     "Put each new text of `edits` into the file at `path` in place of the sentences that its key names; if any edit cannot be made, raise `ValueError` that lists them all, and write nothing"
     path,out,_,d = _review(path, out, n)
     src,docs,valid = file_docs(path)
-    cur = [s.text for _,ps in docs for s,_ in ps if s]
-    old = _sents(_seen(d, path)) if d else cur
-    if d and not all(isinstance(k, str) for k in edits): _numbers_ok(path, d, len(old))
-    at = {x: y for tag,i,j,k,l in SequenceMatcher(None, old, cur, autojunk=False).get_opcodes() if tag == 'equal' for x,y in zip(range(i, j), range(k, l))}
+    cur = _texts(docs)
+    at = range(len(cur))
+    if d and any(not isinstance(k, str) for k in edits):
+        old = _sents(_seen(d, path))
+        _numbers_ok(path, d, len(old))
+        blocks = SequenceMatcher(None, old, cur, autojunk=False).get_matching_blocks()
+        at = {i+k:j+k for i,j,n in blocks for k in range(n)}
     ans,bad = [],[]
     for key,t in edits.items():
         if isinstance(key, str):
@@ -518,7 +543,7 @@ def review_apply(
             else: bad.append(f'{key!r}: found {len(hits)} times')
         else:
             a,b = (key, key) if isinstance(key, int) else key
-            if all(n in at for n in range(a, b+1)) and at[b]-at[a] == b-a: ans.append((at[a], at[b], t))
+            if a<=b and all(n in at for n in range(a, b+1)) and at[b]-at[a] == b-a: ans.append((at[a], at[b], t))
             else: bad.append(f'{_rng(a, b)}: not in the review, or edited since')
     rw = Rewrites(src, docs, ans, valid=valid)
     bad += [f'{o!r}: crosses a paragraph, overlaps another edit, or changes the code' for *_,kind,o,_ in rw.rows if kind == 'LEFT OUT']
@@ -529,16 +554,15 @@ def review_apply(
 # %% #2713a1c4
 def _prose(path):
     "Each sentence, heading and other part of the prose in the file at `path` as (text, address, note); the note says when the text is a docstring or in an exported Markdown cell"
-    path,res = Path(path),[]
-    cells = {c.id: c for c in read_nb(path).cells} if path.suffix == '.ipynb' else {}
-    for nm,ps in file_docs(path)[1]:
-        if nm == CODE: continue
-        for s,t in ps:
-            addr = getattr(s, 'addr', None)
-            c = cells.get(addr.split(':')[0]) if addr else None
-            note = 'module docstring' if nm is None else f'docstring of `{nm}`' if nm else 'exported Markdown cell' if c and 'export' in c.directives else ''
-            res.append((s.text if s else t, addr, note))
-    return res
+    nb = read_nb(path) if path.suffix == '.ipynb' else None
+    docs = nb_docs(nb)[1] if nb else file_docs(path)[1]
+    exports = {c.id for c in nb.cells if c.has_directive('export')} if nb else set()
+    def part(nm,s,t):
+        addr = getattr(s, 'addr', None)
+        note = 'module docstring' if nm is None else f'docstring of `{nm}`' if nm else ''
+        if not note and addr and addr.partition(':')[0] in exports: note = 'exported Markdown cell'
+        return s.text if s else t,addr,note
+    return [part(nm,s,t) for nm,ps in docs if nm != CODE for s,t in ps]
 
 def _hunks(a, b):
     "Old texts `a` and new texts `b` of one changed stretch as (olds, news) pairs: a new pair starts at each old text that still has a similar new text"
@@ -562,13 +586,15 @@ def review_diff(
         ds = _passes(path, out)
         a,b = _seen(d, path),next((_seen(o, path) for o in ds[ds.index(d)+1:]), path)
     a,b = _prose(a),_prose(b)
+    old,new = [o[0] for o in a],[o[0] for o in b]
     res = []
-    for tag,i,j,k,l in SequenceMatcher(None, [o[0] for o in a], [o[0] for o in b], autojunk=False).get_opcodes():
+    for tag,i,j,k,l in SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
         if tag == 'equal': continue
-        for olds,news in _hunks([o[0] for o in a[i:j]], [o[0] for o in b[k:l]]):
+        for olds,news in _hunks(old[i:j], new[k:l]):
             _,addr,note = b[k] if news else a[i]
-            hd = ' '.join(([f'@{addr}'] if addr else []) + ([f'({note})'] if note else []))
-            res.append('\n'.join(([hd] if hd else []) + [f'- {o}' for o in olds] + [f'+ {o}' for o in news or ['(removed)']*bool(olds)]))
+            head = f"{'@'+addr if addr else ''} {'('+note+')' if note else ''}".strip()
+            rows = [f'- {s}' for s in olds] + [f'+ {s}' for s in news or ['(removed)']]
+            res.append('\n'.join(([head] if head else []) + rows))
             i,k = i+len(olds),k+len(news)
     return '\n\n'.join([f"# {path}: {len(res)} change{'s'*(len(res) != 1)}{f' during review {d.name}' if n is not None else ''}"] + res)
 
@@ -584,8 +610,8 @@ def review_report(
     "Write the `compare` text of one review of the file at `path`, with what each run of sentences reads after editing, to that review's folder; return its counts and the file's name, or the text with `full`"
     path,out,_,d = _review(path, out, n)
     if not d: raise ValueError(f'{path} has no review in {out}')
-    _numbers_ok(path, d, len(_sents(_seen(d, path))))
-    res = compare(file_docs(_seen(d, path))[1], _answers(d, path), _sents(path), code, brief)
+    docs,_ = _reviewed(path, d)
+    res = compare(docs, _answers(d, path), _sents(path), code, brief)
     (f := d/f'{path.stem}.report.txt').write_text(res)
     return res if full else f'{res.splitlines()[0]}\nFull report: {f}'
 
@@ -599,9 +625,9 @@ def review_pending(
     path,out,_,_ = _review(path, out)
     now,res = _sents(path),[]
     for d in _passes(path, out):
-        try: _numbers_ok(path, d, len(_sents(_seen(d, path))))
+        try: docs,_ = _reviewed(path, d)
         except ValueError as e: txt = str(e)
-        else: txt = compare(file_docs(_seen(d, path))[1], _answers(d, path), now, code, pending=True)
+        else: txt = compare(docs, _answers(d, path), now, code, pending=True)
         res.append(f'# Review {d.name}\n{txt}')
     return '\n\n'.join(res) or f'{path} has no review in {out}'
 
@@ -614,10 +640,9 @@ def review_passed(
     "The numbered sentences that no model rewrote or asked about in one review of the file at `path`: a count, then each as its number, address and text, with a line that names each docstring"
     path,out,_,d = _review(path, out, n)
     if not d: raise ValueError(f'{path} has no review in {out}')
-    docs = file_docs(_seen(d, path))[1]
-    _numbers_ok(path, d, sum(1 for _,ps in docs for s,_ in ps if s))
-    skip = {k for k,m in enumerate(_marks(d, path) or []) if m == '-'}
-    hit = {i for c in _answers(d, path).values() for a,b,_ in _changes(docs, c) for i in range(a, b+1)} | skip
+    docs,skip = _reviewed(path, d)
+    texts = _texts(docs)
+    hit = {i for c in _answers(d, path).values() for a,b,_ in _changes(texts, c) for i in range(a, b+1)} | skip
     res,i,tot = [],0,0
     for nm,ps in docs:
         rows = []

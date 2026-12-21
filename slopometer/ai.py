@@ -19,6 +19,7 @@ import itertools, random
 from importlib.resources import files
 from fastcore.utils import *
 from fastcore.meta import delegates
+from fastcore.tools import replace_spans
 from fastcore.parallel import parallel_async
 from .core import *
 from .segment import *
@@ -53,32 +54,36 @@ def _quoted(s, i):
 _seen = re.compile(r"""<https?://[^\s>]+>|(?<!\]\()https?://[^\s<>\[\]]*[^\s<>\[\]().,;:!?'"]|(?<![\w`])__[a-z][a-z0-9_]*?__(?![\w`])""")
 def _keep(o, s):
     "`s`, the scrubbed `o`, with the URLs and dunder names that a reader of `o` sees copied back from it"
-    for m in _seen.finditer(o): s = s[:m.start()] + m[0] + s[m.end():]
-    return s
+    return replace_spans(s, ((m.span(), m[0]) for m in _seen.finditer(o)))
 _abbr = re.compile(r'(?<![\w.])(?:incl|excl|approx|cf|esp|resp|viz|ca|fig|figs|eq|eqs|sec|vol|al|misc|est|avg|std|ref|refs|ex|e\.g|i\.e|etc|vs|no|nos|pp)\.$', re.I)
 
 def sentences(txt, min_words=3):
     "Sentences of `min_words`+ words in the paragraphs and list items of markdown `txt`; a newline ends a sentence"
-    blocks = [b for b in segment(txt) if b.kind != 'heading']
+    return _sentences(_prose_blocks(segment(txt)), min_words)
+
+def _prose_blocks(blocks): return [b for b in blocks if b.kind != 'heading']
+
+def _sentences(blocks, min_words):
     def clean(b):
         s = _tags.sub(lambda m: ' '*len(m[0]), _keep(b.txt, scrub(b.txt)))
         m = _item.match(s) if b.kind == 'item' else None
         return ' '*m.end() + s[m.end():] if m else s
-    lines = [(k, b, m.start(), m[0]) for k,b in enumerate(blocks) for m in re.finditer(r'[^\n]+', clean(b))]
-    res = []
-    for (k,b,off,_),d in zip(lines, get_nlp().pipe(l[3] for l in lines)):
-        spans = []
-        for s in d.sents:
-            toks = [t for t in s if not t.is_space]
-            if not toks: continue
-            a,e = toks[0].idx, toks[-1].idx+len(toks[-1])
-            prev = d.text[spans[-1][0]:spans[-1][1]] if spans else ''
-            if spans and (spans[-1][1] == a or _quoted(d.text, a) or not _stop.search(prev) or (_abbr.search(prev) and not d.text[a].isupper())): spans[-1][1] = e
-            else: spans.append([a, e])
-        for a,e in spans:
-            ws = ''.join(o for o,c in zip(b.txt[off+a:off+e], d.text[a:e]) if c != ' ' or o.isspace()).split()
-            if len(ws) >= min_words: res.append(Sent(b.start+off+a, b.start+off+e, ' '.join(ws), k))
-    return res
+    lines = ((m[0], (k,b,m.start())) for k,b in enumerate(blocks) for m in re.finditer(r'[^\n]+', clean(b)))
+    return [s for doc,pos in get_nlp().pipe(lines, as_tuples=True) for s in _line_sents(*pos, doc, min_words)]
+
+def _line_sents(k, b, off, doc, min_words):
+    spans = []
+    for s in doc.sents:
+        toks = [t for t in s if not t.is_space]
+        if not toks: continue
+        a,e = toks[0].idx, toks[-1].idx+len(toks[-1])
+        prev = doc.text[slice(*spans[-1])] if spans else ''
+        if spans and (spans[-1][1] == a or _quoted(doc.text, a) or not _stop.search(prev) or (_abbr.search(prev) and not doc.text[a].isupper())): spans[-1][1] = e
+        else: spans.append([a,e])
+    for a,e in spans:
+        text = ''.join(o for o,c in zip(b.txt[off+a:off+e], doc.text[a:e]) if c != ' ' or o.isspace())
+        words = text.split()
+        if len(words) >= min_words: yield Sent(b.start+off+a, b.start+off+e, ' '.join(words), k)
 
 # %% #190f2da4
 def _chunks(sents, max_words=1000):
@@ -182,15 +187,17 @@ def _count(jobs, outs, ns):
     return votes,judged
 
 # %% #f8cca0b4
-async def _ask(job, model):
-    "Verdicts on a chunk for one run, from `job`, a (chunk, run number) pair; the exception if the call fails"
-    chunk,run = job
+async def _complete(text, model, effort, system):
     from fastllm.acomplete import acomplete
     from fastllm.chat import contents
     from aidialog.msg_parts import mk_msgs
-    try: c = await acomplete(mk_msgs([ai_prompt(chunk, run)]), model, system=SYSTEM, reasoning_effort='low')
+    return contents(await acomplete(mk_msgs([text]), model, system=system, reasoning_effort=effort)).text
+
+async def _ask(job, model):
+    "Verdicts on a chunk for one run, from `job`, a (document number, chunk, run number) triple; the exception if the call fails"
+    _,chunk,run = job
+    try: return parse_verdicts(await _complete(ai_prompt(chunk, run), model, 'low', SYSTEM))
     except Exception as e: return e
-    return parse_verdicts(contents(c).text)
 
 async def ai_texts(
     txts, # Markdown documents
@@ -199,9 +206,12 @@ async def ai_texts(
     n_workers=16, # Model calls in flight at once, across all documents
 ):
     "One `AIResult` per document in `txts`, flagging each sentence that any run calls hard"
-    docs = [(t, scored_words(segment(t)), sentences(t)) for t in txts]
+    def prepare(t):
+        blocks = segment(t)
+        return t, scored_words(blocks), _sentences(_prose_blocks(blocks), 3)
+    docs = [prepare(t) for t in txts]
     jobs = [(k, c, r) for k,(_,_,ss) in enumerate(docs) for c in _chunks(ss) for r in range(runs)]
-    outs = await parallel_async(_ask, [(c, r) for _,c,r in jobs], model, n_workers=n_workers)
+    outs = await parallel_async(_ask, jobs, model, n_workers=n_workers)
     votes,judged = _count(jobs, outs, [len(ss) for _,_,ss in docs])
     if jobs and not any(map(any, judged)): raise first(outs, risinstance(Exception)) or RuntimeError(f'{model} gave no verdicts')
     return [AIResult(t, w, ss, v, j, runs) for (t,w,ss),v,j in zip(docs, votes, judged)]
