@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.0.12
+
+### Bug Fixes
+
+- Save the file that models reviewed and keep evaluation replies out of training ([#20](https://github.com/AnswerDotAI/slopometer/pull/20)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.0.11
 
 ### New Features
