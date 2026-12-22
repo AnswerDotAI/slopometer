@@ -18,34 +18,42 @@ from .core import *
 # %% #8e3a315e
 class Block:
     def __init__(self,
-        kind, # 'heading', 'item', or 'prose'
-        txt, # The block's text, sliced verbatim from the document after iframe blanking
+        kind, # 'heading', 'item', 'prose' or a context block type
+        txt, # The block's text, with iframes blanked in the scored text
         start, # Character offset of the block in the document
-    ): store_attr()
+    ):
+        store_attr()
+        self.marker = m[0] if (m := _marker.match(txt)) else ''
+        self.body = txt[len(self.marker):]
+        if kind == 'paragraph': self.kind = 'item' if self.marker else 'prose'
     def __repr__(self): return f'<{self.kind} @{self.start}: {self.txt[:48]!r}>'
 
 _iframe = re.compile(r'<iframe\b.*?</iframe\s*>', re.S | re.I)
-_item = re.compile(r'^\s*(?:[-*+]|\d+[.)]) ')
+_marker = re.compile(r'(?:#{1,6}|[-*+]|\d+[.)])[ \t]+')
 
 def _lines(txt):
     lines = txt.split('\n')
     return lines, list(itertools.accumulate((len(l)+1 for l in lines), initial=0))
 
-def segment(doc):
-    "Split markdown `doc` into typed `Block`s that keep their character offsets"
-    doc = _iframe.sub(lambda m: re.sub(r'[^\n]', ' ', m.group()), doc)
-    lines,offs = _lines(doc)
-    out, quotes = [], []
-    for b in mdhtml.blocks(doc, nested=True):
-        quotes = [q for q in quotes if q['depth'] < b['depth'] and b['start'] < q['end']]
-        if b['type'] == 'block_quote': quotes.append(b)
-        if quotes or b['type'] not in ('paragraph', 'heading'): continue
-        raw = '\n'.join(lines[b['start']:b['end']])
-        txt = raw.strip()
-        if not txt: continue
-        kind = 'heading' if b['type'] == 'heading' else 'item' if _item.match(txt) else 'prose'
-        out.append(Block(kind, txt, offs[b['start']] + len(raw) - len(raw.lstrip())))
-    return L(out)
+def segment(
+    doc, # Markdown text
+    *, context=False, # Keep quoted blocks, tables and code as context?
+):
+    "Split Markdown into typed blocks with their original character offsets."
+    masked = _iframe.sub(lambda m: re.sub(r'[^\n]', ' ', m.group()), doc)
+    _,offs = _lines(masked)
+    out,end = L(),0
+    for b in mdhtml.blocks(masked, nested=True):
+        if b['start'] < end: continue
+        kind,a,z = b['type'],offs[b['start']],offs[b['end']]
+        if kind in ('block_quote', 'code_block', 'table'):
+            end = b['end']
+            if context: out.append(Block(kind, doc[a:z].rstrip(), a))
+        elif kind in ('paragraph', 'heading'):
+            raw = masked[a:z]
+            if not (txt := raw.strip()): continue
+            out.append(Block(kind, txt, a + len(raw) - len(raw.lstrip())))
+    return out
 
 # %% #6c25fbfe
 def scrub(txt):
@@ -63,4 +71,4 @@ def prose_words(blocks): return sum(len(b.txt.split()) for b in blocks if b.kind
 
 def scored_words(blocks):
     "Whitespace-separated words in every scored block, excluding heading and list markers"
-    return sum(len(re.sub(r'^\s*(?:#{1,6}|[-*+]|\d+[.)])\s+', '', b.txt).split()) for b in blocks)
+    return sum(len(b.body.split()) for b in blocks)

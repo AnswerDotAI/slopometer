@@ -23,7 +23,6 @@ from fastcore.tools import replace_spans
 from fastcore.parallel import parallel_async
 from .core import *
 from .segment import *
-from .segment import _item
 from .syntax import *
 from .score import *
 from .score import _read_file, _doc_paths
@@ -46,7 +45,7 @@ class Sent:
     def __repr__(self): return f'<{self.para} @{self.start}: {self.text!r}>'
 
 _tags = re.compile(r'^[ \t]*(?:</?[A-Za-z][\w:.-]*>[ \t]*)+$', re.M)
-_stop = re.compile(r'''[.?!]['")\]*_]*$''')
+_stop = re.compile(r'''[.?!]['’”")\]*_]*$''')
 def _quoted(s, i):
     "Is position `i` of `s` inside a double-quoted passage that closes later?"
     return (s.count('"', 0, i)%2 == 1 and '"' in s[i:]) or (s.count('“', 0, i) > s.count('”', 0, i) and '”' in s[i:])
@@ -66,22 +65,24 @@ def _prose_blocks(blocks): return [b for b in blocks if b.kind != 'heading']
 def _sentences(blocks, min_words):
     def clean(b):
         s = _tags.sub(lambda m: ' '*len(m[0]), _keep(b.txt, scrub(b.txt)))
-        m = _item.match(s) if b.kind == 'item' else None
-        return ' '*m.end() + s[m.end():] if m else s
+        return ' '*len(b.marker) + s[len(b.marker):]
     lines = ((m[0], (k,b,m.start())) for k,b in enumerate(blocks) for m in re.finditer(r'[^\n]+', clean(b)))
     return [s for doc,pos in get_nlp().pipe(lines, as_tuples=True) for s in _line_sents(*pos, doc, min_words)]
 
+def _continues(line, start, end, nxt):
+    prev = line[start:end]
+    return end == nxt or not _stop.search(prev) or _quoted(line, nxt) or (_abbr.search(prev) and not line[nxt].isupper())
+
 def _line_sents(k, b, off, doc, min_words):
-    spans = []
+    line,spans = doc.text,[]
     for s in doc.sents:
         toks = [t for t in s if not t.is_space]
         if not toks: continue
         a,e = toks[0].idx, toks[-1].idx+len(toks[-1])
-        prev = doc.text[slice(*spans[-1])] if spans else ''
-        if spans and (spans[-1][1] == a or _quoted(doc.text, a) or not _stop.search(prev) or (_abbr.search(prev) and not doc.text[a].isupper())): spans[-1][1] = e
+        if spans and _continues(line, *spans[-1], a): spans[-1][1] = e
         else: spans.append([a,e])
     for a,e in spans:
-        text = ''.join(o for o,c in zip(b.txt[off+a:off+e], doc.text[a:e]) if c != ' ' or o.isspace())
+        text = ''.join(o for o,c in zip(b.txt[off+a:off+e], line[a:e]) if c != ' ' or o.isspace())
         words = text.split()
         if len(words) >= min_words: yield Sent(b.start+off+a, b.start+off+e, ' '.join(words), k)
 

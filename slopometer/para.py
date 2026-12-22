@@ -11,15 +11,13 @@ __all__ = ['find_heading_echo', 'parse_blocks', 'find_variation', 'find_triad', 
 
 # %% #adcc3c9f
 import itertools
-from operator import attrgetter
-from .segment import _item
 from fastcore.utils import *
 from .core import *
 from .segment import *
 from .syntax import *
 
 # %% #625319b7
-def _content(toks): return {t.lemma_.lower() for t in toks if t.is_alpha and not t.is_stop}
+def _content(toks): return [t.lemma_.lower() for t in toks if t.is_alpha and not t.is_stop]
 
 @rule('heading_echo', tell=8, weight=SMELL, level='doc')
 def find_heading_echo(blocks, docs):
@@ -27,11 +25,10 @@ def find_heading_echo(blocks, docs):
     res = []
     for b,nxt,d in zip(blocks, blocks[1:], docs[1:]):
         if b.kind != 'heading' or nxt.kind != 'prose' or d is None: continue
-        hw = _content(get_nlp()(scrub(b.txt.lstrip('# '))))
-        if not hw: continue
+        hw = set(_content(get_nlp()(scrub(b.body))))
         s1 = next(d.sents)
-        lead = first((t.lemma_.lower() for t in s1 if t.is_alpha and not t.is_stop), None)
-        if lead in hw and hw <= _content(s1): res.append(Finding('heading_echo', 8, nxt.start, nxt.start+len(s1.text), s1.text, SMELL))
+        words = _content(s1)
+        if words and words[0] in hw and hw.issubset(words): res.append(rule_finding('heading_echo', s1.text, nxt.start))
     return res
 
 # %% #a2dbc1cf
@@ -63,7 +60,7 @@ def find_variation(doc):
                 and not doc.vocab[lem].is_oov and not doc.vocab[prev].is_oov)
             if (pair or stem) and frozenset((prev, lem)) not in done:
                 done.add(frozenset((prev, lem)))
-                res.append(Finding('variation', 4, t.idx, t.idx+len(t.text), f'{seen[prev].text} ... {t.text}', SMELL))
+                res.append(rule_finding('variation', f'{seen[prev].text} ... {t.text}', t.idx, t.idx+len(t.text)))
                 break
         seen[lem] = t
     return res
@@ -78,22 +75,19 @@ def find_triad(doc):
         group = [t] + [c for c in t.conjuncts if c.pos_ == 'NOUN']
         if len(group) < 3 or any(g.i < t.i for g in group): continue
         mods = [{m.lemma_ for m in g.children if m.dep_ == 'amod'} for g in group]
-        shared = set.intersection(*mods)
-        if shared:
-            span = doc.text[group[0].idx:group[-1].idx+len(group[-1].text)]
-            res.append(Finding('triad', 16, group[0].idx, group[-1].idx+len(group[-1].text), span, SMELL))
+        if set.intersection(*mods): res.append(rule_finding('triad', doc[t.i:group[-1].i+1].text, t.idx))
     return res
 
 @rule('bullet_mold', tell=16, weight=SMELL, level='doc')
 def find_bullet_mold(blocks, docs):
     "Three or more consecutive list items opening with the same word"
-    def word(b): return _item.sub('', b.txt).lstrip(' ').partition(' ')[0].lower()
+    def word(b): return b.body.split(None, 1)[0].lower() if b.kind == 'item' else None
     res = []
-    for kind,items in itertools.groupby(blocks, attrgetter('kind')):
-        if kind != 'item': continue
+    for first_word,items in itertools.groupby(blocks, word):
+        if not first_word: continue
         run = list(items)
-        if len(run) >= 3 and len(set(map(word, run))) == 1:
-            res.append(Finding('bullet_mold', 16, run[0].start, run[-1].start+len(run[-1].txt), '\n'.join(x.txt for x in run), SMELL))
+        if len(run) >= 3:
+            res.append(rule_finding('bullet_mold', '\n'.join(x.txt for x in run), run[0].start, run[-1].start+len(run[-1].txt)))
     return res
 
 # %% #ddc5a702
@@ -102,5 +96,5 @@ def find_para_cap(doc):
     "Paragraphs past 150 words, escalating per extra 25"
     n = sum(1 for t in doc if t.is_alpha)
     if n <= 150: return []
-    return [Finding('para_cap', None, 0, len(doc.text), f'{n}-word paragraph', PRESSURE*((n-150)//25 + 1))]
+    return [rule_finding('para_cap', f'{n}-word paragraph', end=len(doc.text), scale=(n-150)//25 + 1)]
 

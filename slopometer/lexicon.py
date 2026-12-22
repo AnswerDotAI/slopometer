@@ -27,7 +27,7 @@ def lex_rule(
     "Build and register a phrase rule that scans for `lex` entries case-insensitively"
     tail = r'\w*' if suffix else ''
     pat = re.compile(r'\b(' + '|'.join(re.escape(k) for k in sorted(lex, key=len, reverse=True)) + r')' + tail + r'\b', re.I)
-    def _f(txt): return [Finding(name, tell, m.start(), m.end(), m.group(), weight, lex.get(m.group(1).lower())) for m in pat.finditer(txt)]
+    def _f(txt): return [rule_finding(name, m.group(), m.start(), suggestion=lex.get(m.group(1).lower())) for m in pat.finditer(txt)]
     _f.__name__,_f.__doc__ = f'find_{name}',f'Scan for the {name} vocabulary'
     return rule(name, tell=tell, weight=weight, level='phrase')(_f)
 
@@ -70,18 +70,18 @@ _conseq = re.compile(r', so\b')
 @rule('tacked_dash', tell=1, weight=4, level='phrase')
 def find_tacked_dash(txt):
     "Em dashes"
-    return [Finding('tacked_dash', 1, m.start(), m.end(), m.group(), 4) for m in _dash.finditer(txt)]
+    return [rule_finding('tacked_dash', m.group(), m.start()) for m in _dash.finditer(txt)]
 
 @rule('conseq', tell=1, weight=SMELL, level='phrase')
 def find_conseq(txt):
     "The ', so' consequence join"
-    return [Finding('conseq', 1, m.start(), m.end(), m.group(), SMELL) for m in _conseq.finditer(txt)]
+    return [rule_finding('conseq', m.group(), m.start()) for m in _conseq.finditer(txt)]
 
 # %% #8daaf936
 @rule('emphasis', tell=3, weight=SMELL, level='markdown')
 def find_emphasis(txt):
     "Bold and italic text in Markdown `txt`"
-    return [Finding('emphasis', 3, n['start'], n['end'], txt[n['start']:n['end']], SMELL) for n in inlines(txt) if n['type'] in ('emph', 'strong')]
+    return [rule_finding('emphasis', txt[n['start']:n['end']], n['start']) for n in inlines(txt) if n['type'] in ('emph', 'strong')]
 
 # %% #cdb0967f
 wordy = {'all of': 'all', 'additional': 'more', 'a number of': 'some', 'along the lines of': 'like',
