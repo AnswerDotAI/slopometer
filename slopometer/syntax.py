@@ -61,10 +61,9 @@ def get_nlp():
 # %% #d8078a42
 def _span(sent, name, a, b=None, suggestion=None, scale=1):
     "Sentence-relative finding between two tokens, whichever comes first"
-    rule = rules[name]
     i,j = sorted((a.i, b.i if b is not None else a.i))
     span = sent.doc[i:j+1]
-    return Finding(name, rule.tell, span.start_char-sent.start_char, span.end_char-sent.start_char, span.text, scale*rule.weight, suggestion)
+    return rule_finding(name, span.text, span.start_char-sent.start_char, scale=scale, suggestion=suggestion)
 
 _clausy = {'advcl', 'ccomp'}
 
@@ -80,14 +79,14 @@ def find_sent_len(sent):
     "Multi-clause sentences past 25 words, escalating one weight point per extra word"
     n = sum(1 for t in sent if not t.is_punct)
     if n <= 25 or _n_clauses(sent) < 2: return []
-    return [Finding('sent_len', 1, 0, len(sent.text), sent.text, PRESSURE*(n-25))]
+    return [rule_finding('sent_len', sent.text, scale=n-25)]
 
 @rule('clauses', tell=1, weight=PRESSURE, level='sentence')
 def find_clauses(sent):
     "Sentences stacking four or more idea-bearing clauses, escalating per extra clause"
     n = _n_clauses(sent)
     if n < 4: return []
-    return [Finding('clauses', 1, 0, len(sent.text), sent.text, PRESSURE*(n-3))]
+    return [rule_finding('clauses', sent.text, scale=n-3)]
 
 
 # %% #1245fd6f
@@ -164,7 +163,7 @@ def find_sections(sent):
     "Sentences that punctuation splits into three or more sections, escalating per extra section"
     n = _n_sections(sent)
     if n < 3: return []
-    return [Finding('sections', 1, 0, len(sent.text), sent.text, PRESSURE*(n-2))]
+    return [rule_finding('sections', sent.text, scale=n-2)]
 
 # %% #24cb1828
 @rule('tacked_and', tell=1, weight=SMELL, level='sentence')
@@ -206,16 +205,17 @@ _denoun = dict(decision='decide', assessment='assess', improvement='improve', co
     configuration='configure', modification='modify', evaluation='evaluate', determination='determine',
     implementation='implement', investigation='investigate', selection='select', validation='validate')
 
+def _noun_runs(sent):
+    "First and last tokens include proper names. Only common nouns add to the count."
+    for nouns,group in itertools.groupby(sent, lambda t: t.pos_ in ('NOUN', 'PROPN')):
+        if nouns:
+            run = list(group)
+            yield run[0], run[-1], sum(t.pos_ == 'NOUN' for t in run)
+
 @rule('noun_cluster', tell=None, weight=PRESSURE, level='sentence')
 def find_noun_cluster(sent):
-    "Runs of three or more nouns, escalating per extra noun"
-    res = []
-    for nouns,group in itertools.groupby(sent, lambda t: t.pos_ in ('NOUN', 'PROPN')):
-        if not nouns: continue
-        run = list(group)
-        n = sum(t.pos_ == 'NOUN' for t in run)
-        if n >= 3: res.append(_span(sent, 'noun_cluster', run[0], run[-1], scale=n-2))
-    return res
+    "Runs with three or more common nouns, escalating per extra noun"
+    return [_span(sent, 'noun_cluster', a, b, scale=n-2) for a,b,n in _noun_runs(sent) if n >= 3]
 
 @rule('nominalization', tell=None, weight=SMELL, level='sentence')
 def find_nominalization(sent):
@@ -293,10 +293,10 @@ def _inert_subj(sent, verbs, name):
     "Findings for common-noun subjects of a verb in `verbs` (including `that`/`who` relative clauses), skipping known actors and names capitalised mid-sentence"
     res = []
     for t in sent:
-        if t.dep_ != 'nsubj': continue
+        if t.dep_ != 'nsubj' or t.head.pos_ != 'VERB' or t.head.lemma_ not in verbs: continue
         subj = t.head.head if t.pos_ == 'PRON' and t.lemma_ in ('that', 'who') and t.head.dep_ == 'relcl' else t
         if subj.pos_ != 'NOUN' or set(subj.text) == {'X'} or subj.lemma_.lower() in _actors: continue
-        if t.head.pos_ != 'VERB' or t.head.lemma_ not in verbs or (subj.i > sent.start and subj.text[0].isupper()): continue
+        if subj.i > sent.start and subj.text[0].isupper(): continue
         res.append(_span(sent, name, subj, t.head))
     return res
 
@@ -320,7 +320,7 @@ def sent_rule(
 ):
     "Build and register a sentence rule that scans `pats` in the sentence text"
     pat = re.compile(('^' if anchored else '') + '(' + '|'.join(pats) + ')', re.I)
-    def _f(sent): return [Finding(name, tell, m.start(), m.end(), m.group(), weight) for m in pat.finditer(sent.text)]
+    def _f(sent): return [rule_finding(name, m.group(), m.start()) for m in pat.finditer(sent.text)]
     _f.__name__,_f.__doc__ = f'find_{name}',f'Scan for {name} phrases'
     return rule(name, tell=tell, weight=weight, level='sentence')(_f)
 
@@ -336,4 +336,4 @@ def find_rhetorical(sent):
     "Sentences that ask the reader a question"
     t = sent.text.rstrip()
     if not t.endswith('?'): return []
-    return [Finding('rhetorical', 15, 0, len(t), t, SMELL)]
+    return [rule_finding('rhetorical', t)]

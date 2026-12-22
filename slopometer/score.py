@@ -32,9 +32,8 @@ def find_overstructure(blocks, docs):
     "More headings than the prose beneath them justifies"
     nh,nw = n_headings(blocks), prose_words(blocks)
     if nh < 2 or nw/nh >= 40: return []
-    hs = [b for b in blocks if b.kind == 'heading']
-    return [Finding('overstructure', 16, hs[0].start, hs[0].start+len(hs[0].txt),
-        f'{nh} headings on {nw} words of prose', SMELL)]
+    h = first(b for b in blocks if b.kind == 'heading')
+    return [rule_finding('overstructure', f'{nh} headings on {nw} words of prose', h.start, h.start+len(h.txt))]
 
 # %% #3d4515d6
 def _rebase(fs, off):

@@ -14,6 +14,7 @@ __all__ = ['GH_REPOS', 'CL_SKIP', 'label_overlap', 'label_density', 'mirror_repl
 # %% #a2a2e052
 import base64, json, httpx2
 from collections import Counter
+from itertools import pairwise
 from datetime import datetime, timedelta
 from fastcore.utils import *
 from fastcore.xdg import xdg_state_home
@@ -182,15 +183,14 @@ def complaint_labels(
     root=None, # Existing archive root, or sync the default mirror
 ):
     "One row per reply final that drew a `;` or a clarity complaint"
-    rows, prev, prevp = [], None, None
-    for p,m,answers in _mirror_prompts(days, path_re, root):
-        if prevp != p: prev = None
+    rows = []
+    for (prev,_,answers),(p,m,_) in pairwise(_mirror_prompts(days, path_re, root)):
+        if prev != p or not answers or m.id in CL_SKIP: continue
         c = (m.content or '').strip()
-        short = len(c.split()) <= 30 and not c.startswith('#')
-        if prev and m.id not in CL_SKIP and (c == ';' or (len(c.split()) <= 3 and 'simplif' in c.lower()) or (short and _complaint.search(c))):
-            rows.append(dict(text=prev, source='complaint', ref=f'{p}#{m.id}', prompt=c[:100]))
-        txt = answers[-1] if answers else ''
-        prev,prevp = (txt if len(txt.split()) >= 10 else None),p
+        n = len(c.split())
+        if c == ';' or (n <= 3 and 'simplif' in c.lower()) or (n <= 30 and not c.startswith('#') and _complaint.search(c)):
+            if len(answers[-1].split()) < 10: continue
+            rows.append(dict(text=answers[-1], source='complaint', ref=f'{p}#{m.id}', prompt=c[:100]))
     return rows
 
 # %% #6d20d4d0
@@ -200,6 +200,12 @@ def _densities(rows):
     "Attach `label_density` to each row, threaded"
     for r, d in zip(rows, parallel(label_density, [r['text'] for r in rows], n_workers=8, threadpool=True)): r['dens'] = d
     return rows
+
+def _training(pos, negs, complaints, pos_cut, neg_cut):
+    held = {r['text'] for r in complaints}
+    rows = [dict(**r, label='slop') for r in pos if r['dens'] >= pos_cut]
+    rows += [dict(**r, label='clean') for r in negs if r['dens'] <= neg_cut]
+    return [r for r in rows if r['text'] not in held]
 
 async def build_corpus(
     pos_cut=50, # Label density at or above which a reply counts as slop
@@ -211,10 +217,10 @@ async def build_corpus(
     negs = _densities(await readme_paras() + user_requests() + await gh_readme_paras()
         + wiki_paras(wiki_n) + wiki_paras(wiki_n, lang='simple'))
     pos = _densities(mirror_replies())
-    rows = [dict(**r, label='slop') for r in pos if r['dens'] >= pos_cut]
-    rows += [dict(**r, label='clean') for r in negs if r['dens'] <= neg_cut]
+    complaints = complaint_labels()
+    rows = _training(pos, negs, complaints, pos_cut, neg_cut)
     d = Path(out) if out else xdg_state_home()/'slopometer'
     d.mkdir(parents=True, exist_ok=True)
     (d/'corpus.jsonl').write_text('\n'.join(json.dumps(r) for r in rows))
-    (d/'eval.jsonl').write_text('\n'.join(json.dumps(r) for r in complaint_labels()))
+    (d/'eval.jsonl').write_text('\n'.join(json.dumps(r) for r in complaints))
     return Counter((r['source'], r['label']) for r in rows)
