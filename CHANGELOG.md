@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.0.13
+
+### Bug Fixes
+
+- Keep numbered rewrites tied to the right docstring or notebook cell ([#21](https://github.com/AnswerDotAI/slopometer/pull/21)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.0.12
 
 ### Bug Fixes
