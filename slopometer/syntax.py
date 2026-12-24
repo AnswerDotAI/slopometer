@@ -122,19 +122,17 @@ def _subject_last(seg):
 
 def _list_commas(toks, brks, parts):
     "Indexes into `brks` of commas between list items, given the `parts` of the sentence between breaks"
-    segs = parts[1:]
-    fronted = brks and _verbless(parts[0]) and not _verbless(toks[brks[0]:])
-    res, j = set(), 0
-    while j < len(brks):
-        e = j
-        while e < len(brks) and toks[brks[e]].text == ',' and not _clausal(segs[e]): e += 1
-        subj = j == 0 and e < len(brks) and toks[brks[e]].text == ',' and _subject_last(segs[e]) and all(map(_verbless, parts[:e+1]))
-        if j == 0 and fronted and not subj:
-            j = 1
-            continue
-        run = segs[j:e+subj]
-        if subj or any(t.dep_ == 'cc' for s in run for t in s) or len(run) > 1: res.update(range(j, e+subj))
-        j = max(e+subj, j+1)
+    res,start = set(),0
+    for end in range(len(brks)+1):
+        comma = end < len(brks) and toks[brks[end]].text == ','
+        if comma and not _clausal(parts[end+1]): continue
+        if start == 0 and comma and _subject_last(parts[end+1]) and all(map(_verbless, parts[:end+1])):
+            res.update(range(end+1))
+        else:
+            if start == 0 and end and _verbless(parts[0]) and not _verbless(toks[brks[0]:]): start = 1
+            run = parts[start+1:end+1]
+            if len(run) > 1 or any(t.dep_ == 'cc' for part in run for t in part): res.update(range(start, end))
+        start = end+1
     return res
 
 def _n_sections(sent):

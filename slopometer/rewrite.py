@@ -102,22 +102,26 @@ def _dedent(t):
     ws = [len(l)-len(l.lstrip(' \t')) for l in lines]
     ind = min((w for l,w in zip(lines[1:], ws[1:]) if l.strip()), default=0)
     cuts = [0] + [min(ind, w) for w in ws[1:]]
-    dst,ost = (list(itertools.accumulate(ns, initial=0)) for ns in ([len(l)-c for l,c in zip(lines, cuts)], map(len, lines)))
-    def back(p):
-        i = min(bisect_right(dst, p), len(lines)) - 1
-        return ost[i] + cuts[i] + p - dst[i]
-    return ''.join(l[c:] for l,c in zip(lines, cuts)), back
+    stripped = [l[c:] for l,c in zip(lines, cuts)]
+    ends = list(itertools.accumulate(map(len, stripped)))[:-1]
+    removed = list(itertools.accumulate(cuts))
+    def back(p): return p + removed[bisect_right(ends, p)]
+    return ''.join(stripped), back
 
 # %% #6939a110
+def _add_doc(docs, name, parts, off, back=noop):
+    "Map the first and last character of each sentence back to the source before adding the docstring or cell offset."
+    if not parts: return
+    for s,_ in parts:
+        if s: s.start,s.end = off+back(s.start), off+back(s.end-1)+1
+    docs.append((name, parts))
+
 def py_docs(src):
     "Each docstring of Python source `src` as (name, parts): parts are as `md_parts` returns, with sentence offsets that are positions in `src`"
     res = []
     for nm,t,o in py_docstrings(src):
         d,back = _dedent(t)
-        parts = md_parts(d)
-        for s,_ in parts:
-            if s: s.start,s.end = o+back(s.start), o+back(s.end-1)+1
-        if parts: res.append((nm, parts))
+        _add_doc(res, nm, md_parts(d), o, back)
     return res
 
 # %% #6f825528
@@ -295,10 +299,7 @@ def nb_docs(nb):
     "The cell sources of notebook `nb` joined by `SEP`, and its (name, parts) pairs: the prose of each Markdown cell, and each code cell's source followed by its docstrings; each sentence has its `addr` as cell ID and line address"
     res,off = [],0
     for c in nb.cells:
-        for nm,parts in _addr(c.source, _cell_docs(c), f'{c.id}:'):
-            for s,_ in parts:
-                if s: s.start,s.end = s.start+off,s.end+off
-            if parts: res.append((nm, parts))
+        for nm,parts in _addr(c.source, _cell_docs(c), f'{c.id}:'): _add_doc(res, nm, parts, off)
         off += len(c.source)+len(SEP)
     return SEP.join(c.source for c in nb.cells), res
 
@@ -592,6 +593,17 @@ def _text_hits(ss, key):
             if words == want: yield i,j
             if len(words) >= len(want) or words != want[:len(words)]: break
 
+def _edit_span(key, ss, blocks):
+    "Current sentence range for the old text or review numbers in `key`."
+    if isinstance(key, str):
+        hits = list(_text_hits(ss, key))
+        if len(hits) == 1: return hits[0]
+        raise ValueError(f'{key!r}: found {len(hits)} times')
+    a,b = (key, key) if isinstance(key, int) else key
+    for i,j,size in blocks:
+        if i <= a <= b < i+size: return a+j-i, b+j-i
+    raise ValueError(f'{_rng(a, b)}: not in the review, or edited since')
+
 def review_apply(
     path, # File to edit
     edits, # New text for each sentence or run, or an empty one to delete it; a key is a number or (first, last) pair from the comparison, or the old text itself
@@ -609,15 +621,8 @@ def review_apply(
         blocks = SequenceMatcher(None, keys(old), keys(docs), autojunk=False).get_matching_blocks()
     ans,bad = [],[]
     for key,t in edits.items():
-        if isinstance(key, str):
-            hits = list(_text_hits(ss, key))
-            if len(hits) == 1: ans.append((*hits[0], t))
-            else: bad.append(f'{key!r}: found {len(hits)} times')
-        else:
-            a,b = (key, key) if isinstance(key, int) else key
-            shift = next((j-i for i,j,size in blocks if i <= a <= b < i+size), None)
-            if shift is not None: ans.append((a+shift, b+shift, t))
-            else: bad.append(f'{_rng(a, b)}: not in the review, or edited since')
+        try: ans.append((*_edit_span(key, ss, blocks), t))
+        except ValueError as e: bad.append(str(e))
     new,rows = _replace(src, ss, ans, valid)
     bad += [f'{o!r}: crosses a paragraph, overlaps another edit, or changes the code' for *_,kind,o,_ in reversed(rows) if kind == 'LEFT OUT']
     if bad: raise ValueError('No edit was written.\n' + '\n'.join(bad))

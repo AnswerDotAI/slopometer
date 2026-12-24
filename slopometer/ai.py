@@ -154,7 +154,7 @@ class AIResult(Result):
         judged=(), # Runs that gave a verdict on each of `sents`
         runs=5, # Runs made
     ):
-        fs = [AIFinding(s.start, s.end, s.text, v, j) for s,v,j in zip(sents, votes, judged) if v]
+        fs = (AIFinding(s.start, s.end, s.text, v, j) for s,v,j in zip(sents, votes, judged) if v)
         super().__init__(txt, sorted(fs, key=lambda f: (-f.votes, f.start)), words, min_words=0)
         store_attr('sents,votes,judged,runs')
     @property

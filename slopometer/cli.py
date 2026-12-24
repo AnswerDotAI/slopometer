@@ -57,13 +57,12 @@ def main(
         from slopometer.ai import ai_paths, ai_texts
         rs = asyncio.run(ai_paths(_changed_paths(paths)) if paths else ai_texts([sys.stdin.read()]))
     else:
-        from slopometer.score import score_paths, score_text
-        from slopometer.pangram import pangram_paths, pangram_text
-        sp,st = (pangram_paths,pangram_text) if pangram else (score_paths,score_text)
-        rs = sp(paths, min_words=min_words) if paths else [st(sys.stdin.read(), min_words=min_words)]
+        if pangram: from slopometer.pangram import pangram_paths as score_paths, pangram_text as score_text
+        else: from slopometer.score import score_paths, score_text
+        rs = score_paths(paths, min_words=min_words) if paths else [score_text(sys.stdin.read(), min_words=min_words)]
     for r in rs:
         if r.path: r.path = Path(os.path.relpath(r.path))
-    rs = sorted(rs, key=lambda r: (r.density is not None, r.density or 0), reverse=True)
+    rs = sorted(rs, key=lambda r: (not r.too_short, r.density), reverse=True)
     if json: print(dumps([_as_json(r) for r in rs]))
     elif rs: print('\n\n'.join(map(str, rs)))
-    if threshold is not None and any(r.density is not None and r.density > threshold for r in rs): return 1
+    if threshold is not None and any(r.density > threshold for r in rs if not r.too_short): return 1
