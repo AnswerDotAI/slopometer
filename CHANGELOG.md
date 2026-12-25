@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.0.14
+
+### Bug Fixes
+
+- Keep questions visible in brief rewrite reviews ([#22](https://github.com/AnswerDotAI/slopometer/pull/22)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.0.13
 
 ### Bug Fixes
