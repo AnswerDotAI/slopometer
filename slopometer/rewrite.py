@@ -14,9 +14,8 @@ Docs: https://AnswerDotAI.github.io/slopometer/rewrite.md"""
 
 # %% auto #0
 __all__ = ['CODE', 'SEP', 'ASKS', 'md_parts', 'py_docstrings', 'py_docs', 'rewrite_input', 'parse_rewrites', 'same_code',
-           'Rewrites', 'nb_docs', 'file_docs', 'write_new', 'prompt', 'ask_reply', 'rewrite_file', 'compare',
-           'review_dir', 'rewrite_review', 'review_apply', 'review_diff', 'review_report', 'review_pending',
-           'review_passed']
+           'nb_docs', 'file_docs', 'write_new', 'prompt', 'compare', 'review_dir', 'rewrite_review', 'review_apply',
+           'review_diff', 'review_report', 'review_pending', 'review_passed']
 
 # %% #758f6e5a
 import ast, asyncio, itertools, mdhtml, textwrap
@@ -24,13 +23,12 @@ from bisect import bisect_right
 from difflib import SequenceMatcher
 from importlib.resources import files
 from fastcore.utils import *
-from fastcore.meta import delegates
 from fastcore.tools import lnhash_at
 from fastcore.nbio import dict2nb, read_nb, write_nb, validate_nb
 from fastcore.xdg import xdg_state_home
 from fastcore.pyparse import parse_py
 from .segment import segment, _lines
-from .ai import _complete, _sentences, SYSTEM, MODEL
+from .ai import _complete, _sentences
 
 # %% #98b62176
 def _markup(txt, ns):
@@ -225,56 +223,21 @@ def _numbered(docs): return [(k,s) for k,(_,parts) in enumerate(docs) for s,_ in
 def _span(ss, a, b): return ' '.join(s.text for _,s in ss[a:b+1])
 
 def _replace(src, ss, edits, valid):
-    "Apply literal edits to inclusive sentence ranges from right to left. Return the new source and a row for each change or rejection in that order."
-    rows,limit = [],len(src)
+    "Apply edits right to left. Return the proposed text, the number of changes and the passages that could not be edited."
+    limit,changed,rejected = len(src),0,[]
     for a,b,t in sorted(edits, reverse=True):
         old = _span(ss, a, b)
         if t == old: continue
-        kind = 'LEFT OUT'
         if ss[b][1].end <= limit and _same_para(ss, a, b):
             if not t.strip(): t = ''
             x,y = (ss[a][1].start, ss[b][1].end) if t else _cut(src, ss, a, b, limit)
             new = src[:x] + t + src[y:]
-            if not valid or valid(new): kind,src,limit = 'AFTER',new,x
-        rows.append((a, b, kind, old, t))
-    return src,rows
-
-class Rewrites:
-    def __init__(self,
-        src, # The text that the sentence offsets are positions in
-        docs, # (name, parts) pairs, as `py_docs` returns
-        answers, # (first, last, text) triples, as `parse_rewrites` returns
-        valid=None, # Called with the source after each rewrite; a false result leaves that rewrite out
-    ):
-        ss = _numbered(docs)
-        self.src,self.n = src,len(ss)
-        done,edits,questions = set(),[],[]
-        for a,b,t in answers:
-            if not 0 <= a <= b < len(ss): continue
-            done.update(range(a, b+1))
-            if t.startswith('?'):
-                old = _span(ss, a, b)
-                if t != old: questions.append((a, b, 'QUESTION', old, t[1:].strip()))
-            elif t != '-': edits.append((a, b, t))
-        self.new,rows = _replace(src, ss, edits, valid)
-        self.rows = sorted(rows + questions, key=lambda o:o[:2])
-        self.missing = len(ss)-len(done)
-
-# %% #cf2403b6
-@patch
-def of(self:Rewrites, kind):
-    "The rows of one kind: 'AFTER' for a rewrite made, 'QUESTION', or 'LEFT OUT' for a rewrite not made"
-    return [r for r in self.rows if r[2] == kind]
-
-@patch
-def __repr__(self:Rewrites):
-    hdr = f"{self.n} sentences. Rewrites: {len(self.of('AFTER'))}. Questions: {len(self.of('QUESTION'))}."
-    if out := self.of('LEFT OUT'): hdr += f' Left out: {len(out)}.'
-    if self.missing: hdr += f' No answer: {self.missing}.'
-    def row(a, b, kind, old, t):
-        n = a if a == b else f'{a}-{b}'
-        return f'{n} BEFORE: {old}\n{n} {kind}: {t}'
-    return '\n\n'.join([hdr] + [row(*r) for r in self.rows])
+            if not valid or valid(new):
+                src,limit = new,x
+                changed += 1
+                continue
+        rejected.append(old)
+    return src,changed,rejected
 
 # %% #9edd2173
 SEP = '\n\x00\n'
@@ -313,7 +276,7 @@ def _same_cells(nb):
 
 # %% #4b3f969c
 def file_docs(path):
-    "The text of the file at `path`, its (name, parts) pairs with a line address as each sentence's `addr`, and a `valid` check for `Rewrites`: a notebook's cells, a `.py` file's docstrings, or the whole text of any other file"
+    "Return the source, its addressed prose and a validator for edits to Python or notebook files (None for Markdown)."
     path = Path(path).expanduser()
     src,docs,nb = _file_docs(path)
     valid = _same_cells(nb) if nb is not None else same_code(src) if path.suffix == '.py' else None
@@ -330,7 +293,7 @@ def _file_docs(path, raw=None):
     return src, _addr(src, docs), None
 
 def write_new(path, new, dest=None):
-    "Write `new`, the `new` text of a `Rewrites` for the file at `path`, to `dest`, or over `path` when `dest` is None; a notebook gets it as its cell sources and is validated first"
+    "Write `new` to `dest` or replace `path`. For notebooks split the source on `SEP` and validate the updated cells before saving."
     path = Path(path).expanduser()
     dest = Path(dest).expanduser() if dest else path
     if path.suffix != '.ipynb': return dest.write_text(new)
@@ -370,30 +333,6 @@ def _renderer(template, fills, context, skip, earlier, mod_only):
         if earlier is None and orig and orig.exists() and (old := orig.read_bytes()) != raw: text += _earlier(orig, fills, old)
         return numbered, template.replace('{document}', text)
     return render
-
-# %% #f8971079
-async def ask_reply(
-    docs, # (name, parts) pairs, as `file_docs` returns
-    template=None, # Prompt with a `{document}` placeholder; `prompt()` if None
-    model=MODEL, # Model name for `fastllm`
-    effort='low', # Reasoning effort
-    system=SYSTEM, # System message; None sends none
-    fills=None, # Text that each `{name}` placeholder in the sentences stands for
-    context=None, # Files that the model can consult, such as the code that a document describes
-    skip=None, # Regex; a paragraph or list item that it matches gets `[-]` in place of each number
-    earlier=None, # File that holds an earlier version of the document, for `? lost:` answers
-    mod_only=False, # Give `[-]` to the docstrings of functions and classes? For a pyskill, whose module docstring is the skill's text
-):
-    "`model`'s reply to `template` with the numbered sentences of `docs` in it, as text"
-    render = _renderer(template, fills, context, skip, earlier, mod_only)
-    _,msg = render(docs)
-    return await _complete(msg, model, effort, system)
-
-@delegates(ask_reply)
-async def rewrite_file(path, **kwargs):
-    "`Rewrites` for the file at `path`, leaving out any rewrite that would change the code of a `.py` file or a notebook"
-    src,docs,valid = file_docs(path)
-    return Rewrites(src, docs, parse_rewrites(await ask_reply(docs, **kwargs)), valid=valid)
 
 # %% #e8b7c945
 def _texts(docs): return [s.text for _,ps in docs for s,_ in ps if s]
@@ -616,11 +555,11 @@ def review_apply(
     for key,t in edits.items():
         try: ans.append((*_edit_span(key, ss, blocks), t))
         except ValueError as e: bad.append(str(e))
-    new,rows = _replace(src, ss, ans, valid)
-    bad += [f'{o!r}: crosses a paragraph, overlaps another edit, or changes the code' for *_,kind,o,_ in reversed(rows) if kind == 'LEFT OUT']
+    new,changed,rejected = _replace(src, ss, ans, valid)
+    bad += [f'{o!r}: crosses a paragraph, overlaps another edit, or changes the code' for o in reversed(rejected)]
     if bad: raise ValueError('No edit was written.\n' + '\n'.join(bad))
     if new != src: write_new(path, new)
-    return f"{len(rows)} of {len(edits)} edits changed {path}"
+    return f"{changed} of {len(edits)} edits changed {path}"
 
 # %% #2713a1c4
 def _prose(path):
