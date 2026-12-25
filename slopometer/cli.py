@@ -30,7 +30,7 @@ def _changed_paths(paths):
     from fastgit import Git
     from slopometer.score import _doc_paths
     return [p for p in _doc_paths(paths)
-        if Git(p.parent).status(porcelain=True, untracked_files='no', __=[p.name], mute_errors=True)]
+        if (r := Git(p.parent).status(porcelain=True, untracked_files='no', __=[p.name], mute_errors=True)) and r.stdout]
 
 @warm_parse
 def main(
