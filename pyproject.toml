@@ -15,7 +15,7 @@ classifiers = [
     "Programming Language :: Python :: 3 :: Only",
 ]
 dependencies = ["fastcore>=2.3.28", "spacy", "mdhtml>=0.1.43", "httpx2", "warmpy>=0.1.1", "rgapi>=0.1.27", "fastgit>=0.1.5"]
-version = "0.0.15"
+version = "0.0.16"
 
 [project.optional-dependencies]
 ai = ["python-fastllm"]
