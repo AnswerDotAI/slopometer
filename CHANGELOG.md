@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.0.15
+
+### Breaking Changes
+
+- Retire automatic rewrites in favor of reviewed edits ([#23](https://github.com/AnswerDotAI/slopometer/pull/23)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.0.14
 
 ### Bug Fixes
