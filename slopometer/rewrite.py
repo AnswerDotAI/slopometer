@@ -138,7 +138,7 @@ def rewrite_input(
     docs, # (name, parts) pairs, as `file_docs` returns
     fills=None, # Text that each `{name}` placeholder in the sentences stands for
     skip=None, # Regex; a paragraph or list item that it matches gets `[-]` in place of each number
-    nums=True, # Number the sentences? False gives the same text with no numbers, as `_related` shows an earlier version
+    nums=True, # Number the sentences? False gives the same text with no numbers, as `_earlier` shows an earlier version
     mod_only=False, # Give `[-]` to the docstrings of functions and classes? For a pyskill, whose module docstring is the skill's text
 ):
     "The text a model reads for `docs`: every sentence numbered unless `skip` matches its paragraph or `mod_only` excludes its docstring, with each docstring under a line that names it, and each code cell shown as context"
@@ -355,14 +355,21 @@ def _reference(path):
     text = '\n\n'.join(c.source for c in read_nb(f).cells) if f.suffix == '.ipynb' else f.read_text()
     return f'\n\n# Related file `{f.name}`\n\nThis file is for reference and needs no answer.\n\n{text}'
 
-def _related(paths, earlier, fills=None):
-    "Show each reference file under its name, then `earlier` as unnumbered `rewrite_input`. Neither needs a model answer."
-    res = ''.join(map(_reference, listify(paths)))
-    return res + _earlier(Path(earlier).expanduser(), fills) if earlier else res
-
 def _earlier(path, fills, raw=None):
     text = rewrite_input(_file_docs(path, raw)[1], fills, nums=False)
     return f'\n\n# Earlier version of the document\n\nIt needs no answer. Use it only for `? lost:` answers.\n\n{text}'
+
+def _renderer(template, fills, context, skip, earlier, mod_only):
+    "Read the shared prompt and references once. Unless `earlier` is supplied, compare each file with its saved original when their bytes differ."
+    template = template or prompt()
+    related = ''.join(map(_reference, listify(context)))
+    if earlier: related += _earlier(Path(earlier).expanduser(), fills)
+    def render(docs, orig=None, raw=None):
+        numbered = _review_input(docs, fills, skip, True, mod_only)
+        text = numbered.text + related
+        if earlier is None and orig and orig.exists() and (old := orig.read_bytes()) != raw: text += _earlier(orig, fills, old)
+        return numbered, template.replace('{document}', text)
+    return render
 
 # %% #f8971079
 async def ask_reply(
@@ -382,16 +389,6 @@ async def ask_reply(
     _,msg = render(docs)
     return await _complete(msg, model, effort, system)
 
-def _renderer(template, fills, context, skip, earlier, mod_only):
-    "Read the shared prompt and references once. Unless `earlier` is supplied, compare each file with its saved original when their bytes differ."
-    template,related = template or prompt(),_related(context, earlier, fills)
-    def render(docs, orig=None, raw=None):
-        numbered = _review_input(docs, fills, skip, True, mod_only)
-        text = numbered.text + related
-        if earlier is None and orig and orig.exists() and (old := orig.read_bytes()) != raw: text += _earlier(orig, fills, old)
-        return numbered, template.replace('{document}', text)
-    return render
-
 @delegates(ask_reply)
 async def rewrite_file(path, **kwargs):
     "`Rewrites` for the file at `path`, leaving out any rewrite that would change the code of a `.py` file or a notebook"
@@ -401,13 +398,20 @@ async def rewrite_file(path, **kwargs):
 # %% #e8b7c945
 def _texts(docs): return [s.text for _,ps in docs for s,_ in ps if s]
 
-def _changes(texts, answers):
+def _changes(ss, answers):
     "The answers that rewrite a run of sentences or ask about one."
-    return [(a,b,t) for a,b,t in answers if 0 <= a <= b < len(texts) and t not in ('-', ' '.join(texts[a:b+1]))]
+    return [(a,b,t) for a,b,t in answers if 0 <= a <= b < len(ss) and t not in ('-', _span(ss, a, b))]
 
 def _rng(a, b): return str(a) if a == b else f'{a}-{b}'
 
-def _same(t): return re.sub(r'\W+', '', t).lower()
+def _answer_groups(changes):
+    "Group answers by span and wording. A leading `?` distinguishes questions from rewrites."
+    groups = {}
+    for nm,answers in changes.items():
+        for a,b,t in answers:
+            key = a,b,t.startswith('?'),re.sub(r'\W+', '', t).lower()
+            groups.setdefault(key, (t, []))[1].append(nm)
+    return groups
 
 # %% #d2eeb5f3
 def _hunks(a, b):
@@ -453,44 +457,6 @@ def _runs(changes):
         for o in answers: by_start[o[0]].setdefault(nm, []).append(o)
     return runs
 
-class _Comparison:
-    def __init__(self, docs, answers, now=None):
-        ss = _numbered(docs)
-        texts = [s.text for _,s in ss]
-        ch = {nm.upper(): _changes(texts, a) for nm,a in answers.items()}
-        runs = _runs(ch)
-        cur = _now(texts, now, [(a,b) for a,b,_ in runs]) if now is not None else None
-        hdr = [f'{len(ss)} sentences.']
-        for nm,c in ch.items():
-            asked = sum(t.startswith('?') for _,_,t in c)
-            hdr.append(f"{nm}: {len(c)-asked} rewritten, {asked} asked.")
-        if cur: hdr.append(f'Edited: {sum(o is not None for o in cur)} of {len(runs)} runs.')
-        self.header,self.docs,self.runs = ' '.join(hdr),docs,[]
-        for n,(a,b,changes) in enumerate(runs):
-            grp = {}
-            kept = [nm for nm in ch if nm not in changes]
-            for nm,c in changes.items():
-                for x,y,t in c: grp.setdefault((x, y, _same(t)), (t, []))[1].append(nm)
-            k,s = ss[a]
-            addr = getattr(s, 'addr', None)
-            rows = [f"{_rng(a, b)} {f'@{addr} ' if addr else ''}ORIGINAL: {' '.join(texts[a:b+1])}"]
-            rows += [f"  {', '.join(nms)} [{_rng(x, y)}]: {t}" for (x,y,_),(t,nms) in grp.items()]
-            if kept: rows.append(f"  {', '.join(kept)}: -")
-            if cur: rows.append(f"  NOW: {ifnone(cur[n], '-') or '(removed)'}")
-            show = not kept or any(t.startswith('?') for t,_ in grp.values())
-            self.runs.append((k, show, cur is not None and cur[n] is not None, '\n'.join(rows)))
-
-    def render(self, code=False, brief=False, pending=False):
-        res,shown = [self.header],set()
-        for k,show,edited,txt in self.runs:
-            if (pending and edited) or (brief and not show): continue
-            if code and (i := _cell_code(self.docs, k)) is not None and i not in shown:
-                shown.add(i)
-                txt += '\n' + textwrap.indent(self.docs[i][1][0][1], '  ')
-            res.append(txt)
-        if brief or pending: res[0] += f' Shown: {len(res)-1} of {len(self.runs)} runs.'
-        return '\n\n'.join(res)
-
 def compare(
     docs, # (name, parts) pairs of the original, as `file_docs` returns
     answers, # Each model's name with its answers, as `parse_rewrites` returns them
@@ -500,7 +466,34 @@ def compare(
     pending=False, # Keep only the runs that read as they did before editing? Needs `now`
 ):
     "Text for review: counts, then each run of sentences in `docs` that a model changed, with its address, the original, each answer, and with `now` what stands there after editing"
-    return _Comparison(docs, answers, now).render(code, brief, pending)
+    ss = _numbered(docs)
+    ch = {nm.upper(): _changes(ss, a) for nm,a in answers.items()}
+    runs = _runs(ch)
+    cur = _now([s.text for _,s in ss], now, [(a,b) for a,b,_ in runs]) if now is not None else None
+    hdr = [f'{len(ss)} sentences.']
+    for nm,c in ch.items():
+        asked = sum(t.startswith('?') for _,_,t in c)
+        hdr.append(f"{nm}: {len(c)-asked} rewritten, {asked} asked.")
+    if cur: hdr.append(f'Edited: {sum(o is not None for o in cur)} of {len(runs)} runs.')
+
+    res,shown = [],set()
+    for n,(a,b,changes) in enumerate(runs):
+        if pending and cur and cur[n] is not None: continue
+        kept = [nm for nm in ch if nm not in changes]
+        groups = _answer_groups(changes)
+        if brief and kept and not any(asked for _,_,asked,_ in groups): continue
+        k,s = ss[a]
+        addr = f'@{s.addr} ' if getattr(s, 'addr', None) else ''
+        rows = [f'{_rng(a, b)} {addr}ORIGINAL: {_span(ss, a, b)}']
+        rows += [f"  {', '.join(nms)} [{_rng(x, y)}]: {t}" for (x,y,_,_),(t,nms) in groups.items()]
+        if kept: rows.append(f"  {', '.join(kept)}: -")
+        if cur: rows.append(f"  NOW: {ifnone(cur[n], '-') or '(removed)'}")
+        if code and (i := _cell_code(docs, k)) is not None and i not in shown:
+            shown.add(i)
+            rows.append(textwrap.indent(docs[i][1][0][1], '  '))
+        res.append('\n'.join(rows))
+    if brief or pending: hdr.append(f'Shown: {len(res)} of {len(runs)} runs.')
+    return '\n\n'.join([' '.join(hdr), *res])
 
 # %% #a7e64159
 def review_dir(path):
@@ -575,9 +568,9 @@ async def rewrite_review(
         (d/f'{path.stem}.input.txt').write_text(numbered.text)
         _numbers(d, path).write_json(numbered.numbers)
         ans = {nm: parse_rewrites(r) for nm,r in zip(asks, replies)}
-        comp = _Comparison(docs, ans)
-        (d/f'{path.stem}.compare.txt').write_text(res := comp.render(code))
-        return comp.render(code, brief=True) if brief else res
+        res = compare(docs, ans, code=code)
+        (d/f'{path.stem}.compare.txt').write_text(res)
+        return compare(docs, ans, code=code, brief=True) if brief else res
     if is_listy(path): return await asyncio.gather(*(one(p) for p in path))
     return await one(path)
 
@@ -709,11 +702,11 @@ def review_passed(
     "The numbered sentences that no model rewrote or asked about in one review of the file at `path`: a count, then each as its number, address and text, with a line that names each docstring"
     path,d,_ = _review(path, out, n, required=True)
     docs,skip = _reviewed(path, d)
-    texts = _texts(docs)
-    hit = {i for c in _answers(d, path).values() for a,b,_ in _changes(texts, c) for i in range(a, b+1)} | skip
-    res = [f'{len(texts)-len(hit)} of {len(texts)-len(skip)} sentences that no model changed in review {d.name}.']
+    ss = _numbered(docs)
+    hit = {i for c in _answers(d, path).values() for a,b,_ in _changes(ss, c) for i in range(a, b+1)} | skip
+    res = [f'{len(ss)-len(hit)} of {len(ss)-len(skip)} sentences that no model changed in review {d.name}.']
     last = None
-    for i,(k,s) in enumerate(_numbered(docs)):
+    for i,(k,s) in enumerate(ss):
         if i in hit: continue
         if k != last:
             res.append('')

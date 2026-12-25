@@ -36,30 +36,28 @@ def find_overstructure(blocks, docs):
     return [rule_finding('overstructure', f'{nh} headings on {nw} words of prose', h.start, h.start+len(h.txt))]
 
 # %% #3d4515d6
-def _rebase(fs, off):
-    for f in fs:
-        f.start += off
-        f.end += off
-    return fs
-
 def run_rules(txt):
     "Every registered rule's findings for markdown `txt`, rebased to document offsets"
     blocks = segment(txt)
     return _run_rules(blocks, parse_blocks(blocks))
 
 def _run_rules(blocks, docs):
+    by_level = groupby(rules.values(), lambda r: r.level)
     out = []
+    def run(level, off, *args):
+        for rule in by_level.get(level, ()):
+            for f in rule(*args):
+                f.start += off
+                f.end += off
+                out.append(f)
+
     for b,d in zip(blocks, docs):
-        sc = d.text if d is not None else scrub(b.txt)
-        for r in rules.values():
-            if r.level == 'phrase': out += _rebase(r(sc), b.start)
-            elif r.level == 'markdown': out += _rebase(r(b.txt), b.start)
-            elif d is None: continue
-            elif r.level == 'sentence':
-                for s in d.sents: out += _rebase(r(s), b.start+s.start_char)
-            elif r.level == 'para': out += _rebase(r(d), b.start)
-    for r in rules.values():
-        if r.level == 'doc': out += r(blocks, docs)
+        run('phrase', b.start, d.text if d is not None else scrub(b.txt))
+        run('markdown', b.start, b.txt)
+        if d is None: continue
+        for s in d.sents: run('sentence', b.start+s.start_char, s)
+        run('para', b.start, d)
+    run('doc', 0, blocks, docs)
     return sorted(out, key=lambda f: (-f.weight, f.start))
 
 # %% #829de200
