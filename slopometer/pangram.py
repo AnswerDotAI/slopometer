@@ -19,7 +19,7 @@ from bisect import bisect_right
 from fastcore.utils import *
 from .core import *
 from .segment import *
-from .score import Result, _score_file, _doc_paths
+from .score import Result, score_path, score_paths
 
 # %% #a265951c
 def _pangram_input(blocks):
@@ -86,17 +86,15 @@ def density(self:PangramResult):
     return round(100*sum(f.score*f.words for f in self.findings)/max(n, 1), 1)
 
 # %% #098e727a
-def _pangram_result(txt, payload, min_words):
-    "`PangramResult` for markdown `txt`, with the windows in Pangram's `payload` mapped back to document offsets"
-    blocks = segment(txt)
-    sent, offs = _pangram_input(blocks)
+def _pangram_findings(blocks, sent, offs, payload):
+    "Map Pangram's windows in `sent` to offsets in the original document."
     if payload['text'] != sent: raise ValueError('Pangram scored different text from the text sent, and its window offsets cannot be mapped')
     def doc_off(i):
         k = bisect_right(offs, i) - 1
         return blocks[k].start + min(i-offs[k], len(blocks[k].txt))
     fs = [PangramFinding(doc_off(w['start_index']), doc_off(w['end_index']-1)+1, w['text'], w['ai_assistance_score'],
         w['label'], w['confidence'], w['word_count']) for w in payload['windows']]
-    return PangramResult(txt, sorted(fs, key=lambda f: (-f.score, f.start)), scored_words(blocks), payload, min_words)
+    return sorted(fs, key=lambda f: (-f.score, f.start))
 
 # %% #24c81a92
 def pangram_text(txt, min_words=150):
@@ -105,13 +103,15 @@ def pangram_text(txt, min_words=150):
     blocks = segment(txt)
     words = scored_words(blocks)
     if not words or words < min_words: return PangramResult(txt, [], words, min_words=min_words)
-    return _pangram_result(txt, _predict(_pangram_input(blocks)[0]), min_words)
+    sent,offs = _pangram_input(blocks)
+    payload = _predict(sent)
+    return PangramResult(txt, _pangram_findings(blocks, sent, offs, payload), words, payload, min_words)
 
 # %% #db5d53f7
 def pangram_path(p, min_words=150):
     "Score a Markdown file, an `.ipynb` file's Markdown cells, or a `.py` file's module docstring with Pangram, with exhash addresses"
-    return _score_file(p, pangram_text, min_words)
+    return score_path(p, min_words, scorer=pangram_text)
 
 def pangram_paths(paths, n_workers=8, min_words=150):
     "Score files and directories with Pangram in parallel threads, one `PangramResult` per file"
-    return parallel(pangram_path, _doc_paths(paths), n_workers=n_workers, threadpool=True, min_words=min_words)
+    return score_paths(paths, n_workers, min_words, scorer=pangram_text)

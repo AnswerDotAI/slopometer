@@ -147,14 +147,11 @@ def score_source(raw, suffix='.md', path=None, min_words=150, scorer=score_text)
     vars(res).update(loc, path=path)
     return res
 
-def _score_file(p, scorer, min_words):
-    "Score file `p`'s Markdown with `scorer`, locating findings in the file"
+def score_path(p, min_words=150, scorer=score_text):
+    "Score the prose in a Markdown file, notebook or Python module with `scorer`, returning findings with exhash addresses"
     p = Path(p).expanduser()
     return score_source(p.read_text(), p.suffix.lower(), path=p, min_words=min_words, scorer=scorer)
 
-def score_path(p, min_words=150):
-    "Score a Markdown file, an `.ipynb` file's Markdown cells, or a `.py` file's module docstring, with exhash addresses"
-    return _score_file(p, score_text, min_words)
 
 # %% #0e3b855b
 def score_many(txts, n_workers=8, min_words=150):
@@ -170,9 +167,9 @@ def _doc_paths(paths):
         res += sorted(fd(root=p, ext=['md', 'qmd', 'ipynb', 'py'])) if p.is_dir() else [p]
     return res
 
-def score_paths(paths, n_workers=8, min_words=150):
+def score_paths(paths, n_workers=8, min_words=150, scorer=score_text):
     "Score files and directories in parallel threads, one `Result` per file"
-    return parallel(score_path, _doc_paths(paths), n_workers=n_workers, threadpool=True, min_words=min_words)
+    return parallel(score_path, _doc_paths(paths), n_workers=n_workers, threadpool=True, min_words=min_words, scorer=scorer)
 
 # %% #d8f0127c
 def rev_text(p, rev='HEAD'):

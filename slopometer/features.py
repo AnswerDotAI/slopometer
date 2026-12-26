@@ -46,9 +46,9 @@ def features(txt):
     "Continuous measurements of markdown `txt`, one flat dict"
     blocks = segment(txt)
     docs = parse_blocks(blocks)
-    prose = [d for d in docs if d is not None]
-    sents = [s for d in prose for s in d.sents]
-    toks = [t for d in prose for t in d]
+    paras = [list(d.sents) for d in docs if d is not None]
+    sents = [s for para in paras for s in para]
+    toks = [t for s in sents for t in s]
     nw = max(sum(1 for t in toks if t.is_alpha), 1)
     res = dict(words=nw, sents=len(sents), headings=n_headings(blocks))
     agg = Counter()
@@ -60,7 +60,7 @@ def features(txt):
         res |= dict(slen_mean=round(statistics.mean(slens), 1), slen_max=max(slens), slen_burst=burstiness(slens))
         starts = [next((t.lemma_.lower() for t in s if t.is_alpha), '') for s in sents]
         res['start_div'] = round(len(set(starts))/len(starts), 2)
-    plens = [sum(1 for _ in d.sents) for d in prose]
+    plens = list(map(len, paras))
     if plens: res |= dict(psents_mean=round(statistics.mean(plens), 1), psents_max=max(plens))
     pos = Counter(t.pos_ for t in toks)
     res |= dict(adv=round(100*pos['ADV']/nw, 1), adj=round(100*pos['ADJ']/nw, 1),

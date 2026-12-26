@@ -129,7 +129,7 @@ def _doc_heading(nm):
     if nm not in ('', CODE): return 'Module docstring:' if nm is None else f'Docstring of `{nm}`:'
 
 def _skip_paras(parts, skip):
-    by_para = groupby((s for s,_ in parts if s), lambda s:s.para, val=lambda s:s.text)
+    by_para = groupby((s for s,_ in parts if s), 'para', val='text')
     return {n for n,ss in by_para.items() if re.search(skip, ' '.join(ss))}
 
 def rewrite_input(
@@ -191,7 +191,7 @@ def _code(src):
 def same_code(src):
     "A function that tells whether another source has the same code as Python source `src`, whatever its docstrings say"
     code = _code(src)
-    return lambda s: _code(s) == code
+    return lambda s: s == src or code is not None and _code(s) == code
 
 # %% #24c1bce2
 _lead = re.compile(r'[ \t]*(?:[-*+>]|\d+[.)])?[ \t]*')
@@ -269,10 +269,11 @@ def nb_docs(nb):
 # %% #25215e7a
 def _same_cells(nb):
     "A function that tells whether a `SEP`-joined text has the same code as `nb` in each code cell, whatever the docstrings say"
-    idx = [i for i,c in enumerate(nb.cells) if c.cell_type == 'code']
-    def codes(ss): return [_code(ss[i]) for i in idx]
-    orig = codes([c.source for c in nb.cells])
-    return lambda s: codes(s.split(SEP)) == orig
+    checks = [(i,same_code(c.source)) for i,c in enumerate(nb.cells) if c.cell_type == 'code']
+    def valid(s):
+        cells = s.split(SEP)
+        return all(check(cells[i]) for i,check in checks)
+    return valid
 
 # %% #4b3f969c
 def file_docs(path):
@@ -335,8 +336,6 @@ def _renderer(template, fills, context, skip, earlier, mod_only):
     return render
 
 # %% #e8b7c945
-def _texts(docs): return [s.text for _,ps in docs for s,_ in ps if s]
-
 def _changes(ss, answers):
     "The answers that rewrite a run of sentences or ask about one."
     return [(a,b,t) for a,b,t in answers if 0 <= a <= b < len(ss) and t!='-' and t!=_span(ss, a, b)]
@@ -353,30 +352,39 @@ def _answer_groups(changes):
     return groups
 
 # %% #d2eeb5f3
+def _part_key(name, s, text):
+    cell = getattr(s, 'addr', '').rpartition(':')[0]
+    return (name, cell), s.text if s else text
+
+def _keys(docs): return [_part_key(name,s,t) for name,parts in docs for s,t in parts if s]
+
 def _hunks(a, b):
-    "Diff the sentences, splitting adjacent rewrites wherever an old sentence still has a similar new one."
-    def sim(i, k): return SequenceMatcher(None, a[i], b[k]).ratio()
+    "Split adjacent rewrites at similar sentences in the same docstring or cell."
     for tag,i,j,k,l in SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
         cuts,lo = [],k
         if tag == 'replace':
             for x in range(i, j):
-                y = max(range(lo, l), key=partial(sim, x), default=None)
-                if y is None: break
-                if sim(x, y) > 0.4:
+                if lo==l: break
+                scope,text = a[x]
+                scores = ((SequenceMatcher(None, text, b[y][1]).ratio(), y) for y in range(lo, l) if b[y][0]==scope)
+                best,y = max(scores, key=itemgetter(0), default=(0,None))
+                if best > 0.4:
                     cuts.append((x, y))
                     lo = y+1
         for (p,q),(u,v) in itertools.pairwise([(i,k), *cuts[1:], (j,l)]): yield tag,p,u,q,v
 
-def _now(a, b, runs):
-    "Edited text in sentence list `b`, keyed by the run's start in `a`."
+def _now(docs, now, runs):
+    "Edited text of each changed run, keyed by its original sentence number."
+    a,b = _keys(docs),_keys(now)
     ops,res = list(_hunks(a, b)),{}
     for x,y,_ in runs:
-        new,chg = [],False
+        old,new = a[x:y+1],[]
         for tag,i,j,k,l in ops:
             if j <= x or i > y: continue
-            if tag == 'equal': new += b[k+max(i, x)-i:k+min(j, y+1)-i]
-            else: new,chg = new+b[k:l],True
-        if chg: res[x] = ' '.join(new)
+            new.extend(a[max(i, x):min(j, y+1)] if tag=='equal' else b[k:l])
+        if new == old: continue
+        scopes = {scope for scope,_ in old}
+        res[x] = ' '.join(text for scope,text in new if scope in scopes)
     return res
 
 # %% #4e9d1d23
@@ -399,7 +407,7 @@ def _runs(changes):
 def compare(
     docs, # (name, parts) pairs of the original, as `file_docs` returns
     answers, # Each model's name with its answers, as `parse_rewrites` returns them
-    now=None, # The sentences of the file after editing
+    now=None, # (name, parts) pairs after editing, in the same format as `docs`
     code=False, # Show a notebook's code cell under the first run that explains it?
     brief=False, # Keep only the runs that a model asked about or that every model changed?
     pending=False, # Keep only the runs that read as they did before editing? Needs `now`
@@ -414,7 +422,7 @@ def compare(
         hdr.append(f"{nm}: {len(c)-asked} rewritten, {asked} asked.")
     edits = {}
     if now is not None and runs:
-        edits = _now([s.text for _,s in ss], now, runs)
+        edits = _now(docs, now, runs)
         hdr.append(f'Edited: {len(edits)} of {len(runs)} runs.')
 
     res,shown = [],set()
@@ -467,7 +475,7 @@ def _reviewed(path, d):
     if not f.exists(): raise ValueError(f'Review {d.name} of {path} lacks sentence numbers: {retry}')
     numbers = f.read_json()
     docs = _file_docs(_seen(d, path))[1]
-    n = len(_texts(docs))
+    n = len(_numbered(docs))
     if numbers['count'] != n: raise ValueError(f"Review {d.name} of {path} numbered {numbers['count']} sentences and this version finds {n}: {retry}")
     return docs, set(numbers['skipped'])
 
@@ -516,8 +524,6 @@ async def rewrite_review(
     return await one(path)
 
 # %% #bb0cc4c5
-def _sents(path): return _texts(_file_docs(path)[1])
-
 def _text_hits(ss, key):
     want = key.split()
     for i in range(len(ss)):
@@ -551,8 +557,7 @@ def review_apply(
     blocks = [(0,0,len(ss))]
     if d and any(not isinstance(k, str) for k in edits):
         old,_ = _reviewed(path, d)
-        def keys(ds): return [(nm, s.addr.rpartition(':')[0], s.text) for nm,ps in ds for s,_ in ps if s]
-        blocks = SequenceMatcher(None, keys(old), keys(docs), autojunk=False).get_matching_blocks()
+        blocks = SequenceMatcher(None, _keys(old), _keys(docs), autojunk=False).get_matching_blocks()
     ans,bad = [],[]
     for key,t in edits.items():
         try: ans.append((*_edit_span(key, ss, blocks), t))
@@ -565,14 +570,14 @@ def review_apply(
 
 # %% #2713a1c4
 def _prose(path):
-    "Each sentence, heading and other part of the prose in the file at `path` as (text, address, note); the note says when the text is a docstring or in an exported Markdown cell"
+    "Each sentence, heading and other part of the prose in the file at `path` as (scope, text, address, note); the note says when the text is a docstring or in an exported Markdown cell"
     _,docs,nb = _file_docs(path)
     exports = {c.id for c in nb.cells if c.has_directive('export')} if nb else set()
     def part(nm,s,t):
         addr = getattr(s, 'addr', None)
         note = 'module docstring' if nm is None else f'docstring of `{nm}`' if nm else ''
         if not note and addr and addr.partition(':')[0] in exports: note = 'exported Markdown cell'
-        return s.text if s else t,addr,note
+        return *_part_key(nm,s,t),addr,note
     return [part(nm,s,t) for nm,ps in docs if nm != CODE for s,t in ps]
 
 def review_diff(
@@ -587,17 +592,20 @@ def review_diff(
         i = rev.dirs.index(d)+1
         a,b = _seen(d, path),_seen(rev.dirs[i], path) if i < len(rev.dirs) else path
     a,b = _prose(a),_prose(b)
-    old,new = [o[0] for o in a],[o[0] for o in b]
+    old,new = [o[:2] for o in a],[o[:2] for o in b]
     res = []
     for tag,i,j,k,l in _hunks(old, new):
         if tag == 'equal': continue
-        _,addr,note = b[k] if k < l else a[i]
-        head = f'@{addr}' if addr else ''
-        if note: head = f'{head} ({note})'.lstrip()
-        rows = [head] if head else []
-        rows += [f'- {s}' for s in old[i:j]]
-        rows += [f'+ {s}' for s in new[k:l] or ['(removed)']]
-        res.append('\n'.join(rows))
+        before,after = groupby(a[i:j], 0),groupby(b[k:l], 0)
+        for scope in before|after:
+            removed,added = before.get(scope, ()),after.get(scope, ())
+            _,_,addr,note = (added or removed)[0]
+            head = f'@{addr}' if addr else ''
+            if note: head = f'{head} ({note})'.lstrip()
+            rows = [head] if head else []
+            rows += [f'- {s}' for _,s,*_ in removed]
+            rows += [f'+ {s}' for _,s,*_ in added] or ['+ (removed)']
+            res.append('\n'.join(rows))
     title = f"# {path}: {len(res)} change{'s' if len(res) != 1 else ''}"
     if n is not None: title += f' during review {d.name}'
     return '\n\n'.join([title, *res])
@@ -614,7 +622,7 @@ def review_report(
     "Write the `compare` text of one review of the file at `path`, with what each run of sentences reads after editing, to that review's folder; return its counts and the file's name, or the text with `full`"
     path,d,_ = _review(path, out, n, required=True)
     docs,_ = _reviewed(path, d)
-    res = compare(docs, _answers(d, path), _sents(path), code, brief)
+    res = compare(docs, _answers(d, path), _file_docs(path)[1], code, brief)
     (f := d/f'{path.stem}.report.txt').write_text(res)
     return res if full else res.partition('\n')[0] + f'\nFull report: {f}'
 
@@ -626,7 +634,7 @@ def review_pending(
 ):
     "For each review of the file at `path`, the runs that a model rewrote or asked about and that still read as they did in that review: one `compare` text under a heading for each review"
     path,_,rev = _review(path, out)
-    now,res = _sents(path),[]
+    now,res = _file_docs(path)[1],[]
     for d in rev.dirs:
         try: docs,_ = _reviewed(path, d)
         except ValueError as e: txt = str(e)
