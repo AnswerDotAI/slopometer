@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.0.16
+
+### Breaking Changes
+
+- Match rewrites to their original docstrings and notebook cells ([#24](https://github.com/AnswerDotAI/slopometer/pull/24)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.0.15
 
 ### Breaking Changes
