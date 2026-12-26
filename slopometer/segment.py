@@ -46,7 +46,7 @@ def segment(
     for b in mdhtml.blocks(masked, nested=True):
         if b['start'] < end: continue
         kind,a,z = b['type'],offs[b['start']],offs[b['end']]
-        if kind in ('block_quote', 'code_block', 'table'):
+        if kind in ('block_quote', 'code_block', 'raw_block', 'table'):
             end = b['end']
             if context: out.append(Block(kind, doc[a:z].rstrip(), a))
         elif kind in ('paragraph', 'heading'):
