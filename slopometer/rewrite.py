@@ -339,7 +339,7 @@ def _texts(docs): return [s.text for _,ps in docs for s,_ in ps if s]
 
 def _changes(ss, answers):
     "The answers that rewrite a run of sentences or ask about one."
-    return [(a,b,t) for a,b,t in answers if 0 <= a <= b < len(ss) and t not in ('-', _span(ss, a, b))]
+    return [(a,b,t) for a,b,t in answers if 0 <= a <= b < len(ss) and t!='-' and t!=_span(ss, a, b)]
 
 def _rng(a, b): return str(a) if a == b else f'{a}-{b}'
 
@@ -367,16 +367,16 @@ def _hunks(a, b):
                     lo = y+1
         for (p,q),(u,v) in itertools.pairwise([(i,k), *cuts[1:], (j,l)]): yield tag,p,u,q,v
 
-def _now(a, b, spans):
-    "For each (first, last) of `spans` in sentence list `a`, the text that stands there in list `b`, or None when it is unchanged"
-    ops,res = list(_hunks(a, b)),[]
-    for x,y in spans:
+def _now(a, b, runs):
+    "Edited text in sentence list `b`, keyed by the run's start in `a`."
+    ops,res = list(_hunks(a, b)),{}
+    for x,y,_ in runs:
         new,chg = [],False
         for tag,i,j,k,l in ops:
             if j <= x or i > y: continue
             if tag == 'equal': new += b[k+max(i, x)-i:k+min(j, y+1)-i]
             else: new,chg = new+b[k:l],True
-        res.append(' '.join(new) if chg else None)
+        if chg: res[x] = ' '.join(new)
     return res
 
 # %% #4e9d1d23
@@ -408,16 +408,18 @@ def compare(
     ss = _numbered(docs)
     ch = {nm.upper(): _changes(ss, a) for nm,a in answers.items()}
     runs = _runs(ch)
-    cur = _now([s.text for _,s in ss], now, [(a,b) for a,b,_ in runs]) if now is not None else None
     hdr = [f'{len(ss)} sentences.']
     for nm,c in ch.items():
         asked = sum(t.startswith('?') for _,_,t in c)
         hdr.append(f"{nm}: {len(c)-asked} rewritten, {asked} asked.")
-    if cur: hdr.append(f'Edited: {sum(o is not None for o in cur)} of {len(runs)} runs.')
+    edits = {}
+    if now is not None and runs:
+        edits = _now([s.text for _,s in ss], now, runs)
+        hdr.append(f'Edited: {len(edits)} of {len(runs)} runs.')
 
     res,shown = [],set()
-    for n,(a,b,changes) in enumerate(runs):
-        if pending and cur and cur[n] is not None: continue
+    for a,b,changes in runs:
+        if pending and a in edits: continue
         kept = [nm for nm in ch if nm not in changes]
         groups = _answer_groups(changes)
         if brief and kept and not any(asked for _,_,asked,_ in groups): continue
@@ -426,7 +428,7 @@ def compare(
         rows = [f'{_rng(a, b)} {addr}ORIGINAL: {_span(ss, a, b)}']
         rows += [f"  {', '.join(nms)} [{_rng(x, y)}]: {t}" for (x,y,_,_),(t,nms) in groups.items()]
         if kept: rows.append(f"  {', '.join(kept)}: -")
-        if cur: rows.append(f"  NOW: {ifnone(cur[n], '-') or '(removed)'}")
+        if now is not None: rows.append(f"  NOW: {edits.get(a, '-') or '(removed)'}")
         if code and (i := _cell_code(docs, k)) is not None and i not in shown:
             shown.add(i)
             rows.append(textwrap.indent(docs[i][1][0][1], '  '))
